@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 import {
-  detectDelimiter, parseCSV, mapHeader, parseAngka, rowToProduk, parseImportProduk, TEMPLATE_CSV
+  detectDelimiter, parseCSV, mapHeader, parseAngka, rowToProduk, parseImportProduk, TEMPLATE_CSV, suggestNextNumericSku
 } from '../src/core/importProduk.js';
 
 test('detectDelimiter: titik koma untuk Excel Indonesia', () => {
@@ -136,4 +136,10 @@ test('parseImportProduk: file docs/olsera-produk-migrasi.csv terbaca lengkap 382
   assert.equal(produkList.length, 382);
   assert.ok(produkList.every(p => p.barcode && p.hargaJual > 0 && p.hpp >= 1 && p.stok >= 0));
   assert.equal(new Set(produkList.map(p => p.barcode)).size, 382);
+});
+
+test('suggestNextNumericSku memilih angka SKU tertinggi + 1 dan fallback 1001', () => {
+  assert.equal(suggestNextNumericSku([]), '1001');
+  assert.equal(suggestNextNumericSku([{ barcode: 'ABC-9' }]), '1001');
+  assert.equal(suggestNextNumericSku([{ barcode: '215' }, { barcode: '7118' }, { barcode: 'SKU-9999' }]), '7119');
 });

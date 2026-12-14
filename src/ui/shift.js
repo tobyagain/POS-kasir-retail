@@ -26,6 +26,11 @@ function renderSelisihBadge(selisih) {
 
 async function renderFormBuka() {
   const riwayat = await listShifts({ limit: 15 });
+  const lastShift = riwayat[0] || null;
+  const defaultKasir = lastShift?.kasir || '';
+  const defaultModal = Number.isSafeInteger(lastShift?.modalAwal) && lastShift.modalAwal >= 0
+    ? lastShift.modalAwal
+    : 250000;
 
   const container = document.querySelector('[data-panel="shift"]');
   container.innerHTML = `
@@ -44,11 +49,11 @@ async function renderFormBuka() {
             <form id="form-buka-shift">
               <div class="mb-1">
                 <label>Nama Kasir <span class="text-red">*</span></label>
-                <input type="text" name="kasir" required placeholder="Misal: kasir" style="width:100%;">
+                <input type="text" name="kasir" required value="${escapeHtml(defaultKasir)}" placeholder="Misal: kasir" style="width:100%;">
               </div>
               <div class="mb-2">
                 <label>Modal Awal Laci (Rp) <span class="text-red">*</span></label>
-                <input type="text" inputmode="numeric" name="modalAwal" class="num" required value="250.000" style="width:100%; text-align:right; font-weight:700; font-size:16px;">
+                <input type="text" inputmode="numeric" name="modalAwal" class="num" required value="${defaultModal.toLocaleString('id-ID')}" style="width:100%; text-align:right; font-weight:700; font-size:16px;">
               </div>
               <button type="submit" class="primary" style="width:100%; padding:12px;">Buka Shift</button>
             </form>

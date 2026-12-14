@@ -6,7 +6,7 @@ import { cetakStruk } from '../services/printService.js';
 import { getByKey } from '../data/db.js';
 import { bindNumericInput, readNumericInput } from './numeric-input.js';
 import { registerShortcut, focusElement } from './keyboardShortcuts.js';
-import { validateCheckout, hitungKembalianTunai } from '../core/checkout.js';
+import { validateCheckout, hitungKembalianTunai, resolveCheckoutPayments } from '../core/checkout.js';
 import { escapeHtml, formatRupiah, showToast } from './utils.js';
 
 let keranjang = [];
@@ -20,6 +20,7 @@ let lastSaleId = null;
 let kasirRendered = false;
 let pembayaranList = [];
 let paymentInProgress = false;
+let tunaiManualDirty = false;
 let hideZeroStock = (() => {
   try {
     return typeof localStorage !== 'undefined' && localStorage.getItem('pos_hide_zero_stock') === '1';
@@ -391,7 +392,15 @@ function bindKasirInputs() {
     showInlineError('Produk tidak ditemukan', 'search');
   });
 
-  document.getElementById('input-tunai').addEventListener('keydown', (e) => {
+  const inputTunaiEl = document.getElementById('input-tunai');
+  inputTunaiEl.addEventListener('input', () => {
+    tunaiManualDirty = inputTunaiEl.value.trim() !== '';
+    renderPaymentStatus(hitungTotalNetto());
+  });
+  inputTunaiEl.addEventListener('focus', () => {
+    inputTunaiEl.select();
+  });
+  inputTunaiEl.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
       bayarTunai();
@@ -489,6 +498,9 @@ function tambahKeKeranjang(produk) {
     existing.qty++;
     existing.subtotal = existing.qty * existing.hargaJualSnapshot - existing.diskonItem;
   } else {
+    if ((produk.stok || 0) <= 0) {
+      showToast(`Stok sistem "${produk.nama}" 0 — pastikan barang fisik tersedia`, 'warn');
+    }
     keranjang.push({
       produkId: produk.id,
       nama: produk.nama,
@@ -652,7 +664,7 @@ function bayarTunai() {
   }
 
   pembayaranList.push({ metode: 'tunai', jumlah: nominal });
-  inputTunai.value = '0';
+  tunaiManualDirty = false;
   clearInlineError();
   inputTunai.focus();
   renderPembayaran();
@@ -679,6 +691,7 @@ function bayarQuickCash(amountAttr) {
   if (!Number.isSafeInteger(nominal) || nominal <= 0) return;
 
   pembayaranList.push({ metode: 'tunai', jumlah: nominal });
+  tunaiManualDirty = false;
   clearInlineError();
   renderPembayaran();
 }
@@ -697,12 +710,14 @@ function bayarMetodeSisa(metode) {
     return;
   }
   pembayaranList.push({ metode, jumlah: sisa });
+  tunaiManualDirty = false;
   clearInlineError();
   renderPembayaran();
 }
 
 function hapusPembayaran(index) {
   pembayaranList.splice(index, 1);
+  tunaiManualDirty = false;
   renderPembayaran();
 }
 
@@ -729,6 +744,22 @@ function renderPembayaran() {
   hitungTotal();
 }
 
+function syncAutoTunaiInput(totalNetto) {
+  const inputTunai = document.getElementById('input-tunai');
+  if (!inputTunai) return;
+  const dibayar = pembayaranList.reduce((sum, p) => sum + p.jumlah, 0);
+  const sisa = Math.max(0, totalNetto - dibayar);
+
+  if (keranjang.length === 0 || sisa <= 0) {
+    inputTunai.value = '';
+    tunaiManualDirty = false;
+    return;
+  }
+  if (!tunaiManualDirty) {
+    inputTunai.value = sisa.toLocaleString('id-ID');
+  }
+}
+
 function renderPaymentStatus(totalNetto) {
   const statusBar = document.getElementById('payment-status-bar');
   const sisaEl = document.getElementById('label-sisa-tagihan');
@@ -742,17 +773,19 @@ function renderPaymentStatus(totalNetto) {
     return;
   }
 
-  const dibayar = pembayaranList.reduce((sum, p) => sum + p.jumlah, 0);
+  const pendingCash = readNumericInput(document.getElementById('input-tunai'));
+  const effectivePayments = resolveCheckoutPayments(pembayaranList, pendingCash, totalNetto);
+  const dibayar = effectivePayments.reduce((sum, p) => sum + p.jumlah, 0);
   if (dibayar < totalNetto) {
     statusBar.style.display = 'flex';
     if (sisaEl) sisaEl.textContent = formatRupiah(totalNetto - dibayar);
     kembalianInfo.style.display = 'none';
   } else {
     statusBar.style.display = 'none';
-    const kembalian = hitungKembalianTunai(pembayaranList, totalNetto);
+    const kembalian = hitungKembalianTunai(effectivePayments, totalNetto);
     kembalianInfo.style.display = 'flex';
     if (kembalianEl) {
-      kembalianEl.textContent = kembalian > 0 ? formatRupiah(kembalian) : 'Rp 0 (Uang Pas)';
+      kembalianEl.textContent = kembalian > 0 ? formatRupiah(kembalian) : 'Rp 0 (Uang Pas · siap BAYAR)';
     }
   }
 }
@@ -768,6 +801,7 @@ function hitungTotal() {
   const totalNetto = hitungTotalNetto();
   const el = document.getElementById('label-total');
   if (el) el.textContent = formatRupiah(totalNetto);
+  syncAutoTunaiInput(totalNetto);
   renderPaymentStatus(totalNetto);
 }
 
@@ -777,8 +811,10 @@ async function selesaiBayar() {
   const diskonEl = document.getElementById('input-diskon-nota');
   const diskonNota = diskonEl ? readNumericInput(diskonEl) || 0 : 0;
   const total = hitungTotalNetto();
+  const pendingCash = readNumericInput(document.getElementById('input-tunai'));
+  const effectivePayments = resolveCheckoutPayments(pembayaranList, pendingCash, total);
 
-  const v = validateCheckout(keranjang, pembayaranList, total);
+  const v = validateCheckout(keranjang, effectivePayments, total);
   if (!v.ok) {
     if (v.reason === 'keranjang-kosong') { showInlineError('Keranjang kosong'); focusElement('#input-search-produk'); }
     else if (v.reason === 'belum-bayar') { showInlineError('Belum ada pembayaran — isi tunai atau QRIS'); focusElement('#input-tunai'); }
@@ -793,7 +829,7 @@ async function selesaiBayar() {
       shiftId: shiftAktif.id,
       items: keranjang,
       diskonNota,
-      pembayaran: pembayaranList,
+      pembayaran: effectivePayments,
       kasir: shiftAktif.kasir
     });
 
@@ -852,6 +888,7 @@ async function cetakUlang() {
 function resetKeranjang() {
   keranjang = [];
   pembayaranList = [];
+  tunaiManualDirty = false;
   activeCartIndex = -1;
   selectedResultIndex = -1;
   const afterSale = document.getElementById('after-sale-actions');

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { matchKey, registerShortcut, clearShortcuts, shortcutHandler } from '../src/ui/keyboardShortcuts.js';
-import { validateCheckout, hitungKembalianTunai, nextCounterSeq } from '../src/core/checkout.js';
+import { validateCheckout, hitungKembalianTunai, nextCounterSeq, resolveCheckoutPayments } from '../src/core/checkout.js';
 import { _format, readNumericInput } from '../src/ui/numeric-input.js';
 import { escapeHtml, parseDateInputLocal } from '../src/ui/utils.js';
 import { THEMES, getThemeMeta, getStoreInitials, DEFAULT_THEME_ID } from '../src/ui/theme.js';
@@ -128,6 +128,30 @@ test('validateCheckout: lebih bayar OK (kembalian)', () => {
 test('validateCheckout mencegah transaksi ganda: hasil sama untuk input sama (idempoten check di UI)', () => {
   const args = [[{ subtotal: 5000 }], [{ metode: 'qris', jumlah: 5000 }], 5000];
   assert.deepEqual(validateCheckout(...args), validateCheckout(...args));
+});
+
+test('resolveCheckoutPayments mendukung 1-step Uang Pas, uang lebih, & split QRIS tanpa bentrok', () => {
+  // 1. Default uang pas langsung di input tunai (belum dikunci di list) -> valid lunas & kembalian 0
+  const pas = resolveCheckoutPayments([], 14500, 14500);
+  assert.deepEqual(pas, [{ metode: 'tunai', jumlah: 14500 }]);
+  assert.equal(validateCheckout([{ subtotal: 14500 }], pas, 14500).ok, true);
+  assert.equal(hitungKembalianTunai(pas, 14500), 0);
+
+  // 2. Kasir ketik uang lebih besar (20.000) -> kembalian 5.500
+  const lebih = resolveCheckoutPayments([], 20000, 14500);
+  assert.equal(hitungKembalianTunai(lebih, 14500), 5500);
+
+  // 3. Sudah bayar QRIS penuh -> pendingCash di input diabaikan
+  const qris = resolveCheckoutPayments([{ metode: 'qris', jumlah: 14500 }], 14500, 14500);
+  assert.deepEqual(qris, [{ metode: 'qris', jumlah: 14500 }]);
+
+  // 4. Split: tunai dikunci 10.000 + pendingCash 4.500
+  const split = resolveCheckoutPayments([{ metode: 'tunai', jumlah: 10000 }], 4500, 14500);
+  assert.equal(validateCheckout([{ subtotal: 14500 }], split, 14500).ok, true);
+
+  // 5. Nominal kurang -> gagal validasi kurang-bayar
+  const kurang = resolveCheckoutPayments([], 5000, 14500);
+  assert.equal(validateCheckout([{ subtotal: 14500 }], kurang, 14500).reason, 'kurang-bayar');
 });
 
 // ===== numeric-input (separator id-ID) =====

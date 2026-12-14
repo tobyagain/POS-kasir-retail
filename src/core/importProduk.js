@@ -144,3 +144,18 @@ export const TEMPLATE_CSV =
   '8991002100013;Indomie Goreng;Makanan;pcs;3500;20\n' +
   '8996001600018;Aqua 600ml;Minuman;pcs;4000;24\n' +
   ';Kopi Kapal Api Sachet;Minuman;pcs;1500;50\n';
+
+/**
+ * Sarankan SKU numerik berikutnya berdasarkan SKU angka tertinggi di katalog.
+ */
+export function suggestNextNumericSku(produkList = []) {
+  let max = 0;
+  for (const p of produkList) {
+    const code = String(p?.barcode || '').trim();
+    if (/^\d+$/.test(code)) {
+      const n = parseInt(code, 10);
+      if (Number.isSafeInteger(n) && n > max) max = n;
+    }
+  }
+  return max > 0 ? String(max + 1) : '1001';
+}

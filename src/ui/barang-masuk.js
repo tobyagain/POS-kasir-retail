@@ -178,8 +178,8 @@ window.showFormBarangMasuk = async () => {
 
             <div class="card" style="background:var(--ok-soft); border:1.5px solid var(--ok-border);">
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
-                <span style="font-weight:700; color:#065f46;">TOTAL PEMBELIAN</span>
-                <span id="bm-label-total" class="num" style="font-size:24px; font-weight:800; color:#065f46;">Rp 0</span>
+                <span style="font-weight:700; color:var(--ok-text);">TOTAL PEMBELIAN</span>
+                <span id="bm-label-total" class="num" style="font-size:24px; font-weight:800; color:var(--ok-text);">Rp 0</span>
               </div>
               <button id="bm-btn-simpan" data-action-global="simpan-barang-masuk" class="primary" style="width:100%; padding:13px; font-size:15px;">Simpan Barang Masuk</button>
             </div>
@@ -255,19 +255,23 @@ window.showFormBarangMasuk = async () => {
     selectedProdukId = produk.id;
     cariInput.value = produk.nama;
     hasilCari.innerHTML = '';
+    const hppNum = Number(produk.hpp) || 0;
+    hargaInput.value = hppNum > 1 ? hppNum.toLocaleString('id-ID') : '';
     container.querySelector('#bm-produk-terpilih').textContent =
-      `Stok saat ini: ${produk.stok} ${produk.satuan} · HPP: ${formatRupiah(produk.hpp)}`;
+      `Stok saat ini: ${produk.stok} ${produk.satuan} · HPP: ${formatRupiah(produk.hpp)}${hppNum > 1 ? ' (harga beli terisi otomatis)' : ''}`;
     updateHppPreview();
     qtyInput.focus();
   }
 
   qtyInput.addEventListener('input', updateHppPreview);
   hargaInput.addEventListener('input', updateHppPreview);
+  hargaInput.addEventListener('focus', () => hargaInput.select());
 
   qtyInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
       hargaInput.focus();
+      hargaInput.select();
     }
   });
 

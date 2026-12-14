@@ -1,6 +1,7 @@
 // UI Produk — High-contrast table, multi-filter, live margin preview, dropzone CSV
 import { listProduk, buatProduk, updateProduk, nonaktifkanProduk } from '../services/productService.js';
 import { simpanBarangMasuk } from '../services/purchaseService.js';
+import { suggestNextNumericSku } from '../core/importProduk.js';
 import { bindNumericInput, readNumericInput } from './numeric-input.js';
 import { escapeHtml, formatRupiah, showToast } from './utils.js';
 
@@ -21,7 +22,22 @@ function bindProdukPanelDelegation() {
     if (action === 'show-tambah') window.showFormTambahProduk();
     if (action === 'back-list') initProdukUI();
     if (action === 'jalankan-import') window.jalankanImportProduk();
+    if (action === 'auto-sku') {
+      const input = document.querySelector('#form-produk input[name="barcode"]');
+      if (input) {
+        const nextSku = suggestNextNumericSku(produkList);
+        input.value = nextSku;
+        input.focus();
+        showToast(`SKU otomatis: ${nextSku}`, 'info');
+      }
+    }
   });
+}
+
+function buildKategoriDatalistHtml() {
+  const cats = [...new Set(produkList.map(p => (p.kategori || '').trim()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b));
+  return `<datalist id="produk-kategori-list">${cats.map(c => `<option value="${escapeHtml(c)}">`).join('')}</datalist>`;
 }
 
 export async function initProdukUI() {
@@ -421,14 +437,18 @@ window.showFormTambahProduk = () => {
       <div class="page-scroll">
         <div class="card" style="max-width:600px;">
           <form id="form-produk">
+            ${buildKategoriDatalistHtml()}
             <div style="display:grid; grid-template-columns:1fr 1fr; gap:1rem;">
               <div>
                 <label>SKU / Barcode (opsional)</label>
-                <input type="text" name="barcode" placeholder="Scan atau ketik kode" style="width:100%;">
+                <div style="display:flex; gap:6px;">
+                  <input type="text" name="barcode" placeholder="Scan atau ketik kode" style="flex:1; min-width:0;">
+                  <button type="button" class="secondary btn-sm" data-action-produk="auto-sku" title="Isi nomor SKU berikutnya">Auto SKU</button>
+                </div>
               </div>
               <div>
                 <label>Kategori</label>
-                <input type="text" name="kategori" placeholder="Misal: KANTONG KRESEK" style="width:100%;">
+                <input type="text" name="kategori" list="produk-kategori-list" placeholder="Pilih atau ketik kategori" style="width:100%;">
               </div>
             </div>
 
@@ -514,6 +534,7 @@ window.editProduk = async (produkId) => {
       <div class="page-scroll">
         <div class="card" style="max-width:600px;">
           <form id="form-edit">
+            ${buildKategoriDatalistHtml()}
             <div style="display:grid; grid-template-columns:1fr 1fr; gap:1rem;">
               <div>
                 <label>SKU / Barcode</label>
@@ -521,7 +542,7 @@ window.editProduk = async (produkId) => {
               </div>
               <div>
                 <label>Kategori</label>
-                <input type="text" name="kategori" value="${escapeHtml(produk.kategori || '')}" style="width:100%;">
+                <input type="text" name="kategori" list="produk-kategori-list" value="${escapeHtml(produk.kategori || '')}" style="width:100%;">
               </div>
             </div>
 
