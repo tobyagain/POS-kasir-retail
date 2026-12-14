@@ -210,7 +210,14 @@ async function renderKasir() {
         </div>
 
         <div class="kasir-zone" style="padding:12px 14px;">
-          <div style="font-size:11.5px; font-weight:800; color:var(--text-mute); text-transform:uppercase; letter-spacing:0.05em; margin-bottom:8px;">Pembayaran</div>
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
+            <span style="font-size:11.5px; font-weight:800; color:var(--text-mute); text-transform:uppercase; letter-spacing:0.05em;">Pembayaran</span>
+            <div style="font-size:11px; color:var(--text-mute); display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+              <span><span class="shortcut-hint">F8</span> tunai</span>
+              <span><span class="shortcut-hint">F9</span> pas</span>
+              <span><span class="shortcut-hint">Alt+⌫</span> hapus</span>
+            </div>
+          </div>
 
           <div id="payment-error" style="display:none; margin-bottom:8px;" class="inline-error"></div>
 
@@ -222,7 +229,6 @@ async function renderKasir() {
           </div>
 
           <div class="quick-cash-grid">
-            <button type="button" class="quick-cash-btn" data-action="quick-cash" data-amount="exact" title="Tunai Uang Pas (F9 / Alt+P)">Uang Pas <span class="shortcut-hint">F9</span></button>
             <button type="button" class="quick-cash-btn" data-action="quick-cash" data-amount="10000">10rb</button>
             <button type="button" class="quick-cash-btn" data-action="quick-cash" data-amount="20000">20rb</button>
             <button type="button" class="quick-cash-btn" data-action="quick-cash" data-amount="50000">50rb</button>
@@ -239,7 +245,7 @@ async function renderKasir() {
           </div>
 
           <div id="kembalian-info" class="pay-status pay-status--paid" style="display:none;">
-            <span>Kembalian</span>
+            <span id="label-kembalian-title">Kembalian</span>
             <span id="label-kembalian" class="num">Rp 0</span>
           </div>
 
@@ -677,23 +683,28 @@ function bayarQuickCash(amountAttr) {
     focusElement('#input-search-produk');
     return;
   }
+  const inputTunai = document.getElementById('input-tunai');
+  if (!inputTunai) return;
+
   const dibayar = pembayaranList.reduce((s, p) => s + p.jumlah, 0);
+  const sisa = Math.max(0, totalNetto - dibayar);
   let nominal = 0;
   if (amountAttr === 'exact') {
-    nominal = totalNetto - dibayar;
-    if (nominal <= 0) {
+    if (sisa <= 0) {
       showInlineError('Tagihan sudah lunas');
       return;
     }
+    nominal = sisa;
+    tunaiManualDirty = pembayaranList.length > 0;
   } else {
     nominal = Number(amountAttr);
+    if (!Number.isSafeInteger(nominal) || nominal <= 0) return;
+    tunaiManualDirty = true;
   }
-  if (!Number.isSafeInteger(nominal) || nominal <= 0) return;
 
-  pembayaranList.push({ metode: 'tunai', jumlah: nominal });
-  tunaiManualDirty = false;
+  inputTunai.value = nominal.toLocaleString('id-ID');
   clearInlineError();
-  renderPembayaran();
+  renderPaymentStatus(totalNetto);
 }
 
 function bayarMetodeSisa(metode) {
@@ -755,6 +766,10 @@ function syncAutoTunaiInput(totalNetto) {
     tunaiManualDirty = false;
     return;
   }
+  if (pembayaranList.length > 0) {
+    if (!tunaiManualDirty) inputTunai.value = '';
+    return;
+  }
   if (!tunaiManualDirty) {
     inputTunai.value = sisa.toLocaleString('id-ID');
   }
@@ -764,6 +779,7 @@ function renderPaymentStatus(totalNetto) {
   const statusBar = document.getElementById('payment-status-bar');
   const sisaEl = document.getElementById('label-sisa-tagihan');
   const kembalianInfo = document.getElementById('kembalian-info');
+  const kembalianTitle = document.getElementById('label-kembalian-title');
   const kembalianEl = document.getElementById('label-kembalian');
   if (!statusBar || !kembalianInfo) return;
 
@@ -784,8 +800,15 @@ function renderPaymentStatus(totalNetto) {
     statusBar.style.display = 'none';
     const kembalian = hitungKembalianTunai(effectivePayments, totalNetto);
     kembalianInfo.style.display = 'flex';
-    if (kembalianEl) {
-      kembalianEl.textContent = kembalian > 0 ? formatRupiah(kembalian) : 'Rp 0 (Uang Pas · siap BAYAR)';
+    if (kembalian > 0) {
+      if (kembalianTitle) kembalianTitle.textContent = 'Kembalian';
+      if (kembalianEl) kembalianEl.textContent = formatRupiah(kembalian);
+    } else if (pembayaranList.length === 0) {
+      if (kembalianTitle) kembalianTitle.textContent = 'Tunai Uang Pas';
+      if (kembalianEl) kembalianEl.textContent = 'Siap BAYAR';
+    } else {
+      if (kembalianTitle) kembalianTitle.textContent = 'Pembayaran Lunas';
+      if (kembalianEl) kembalianEl.textContent = 'Rp 0';
     }
   }
 }

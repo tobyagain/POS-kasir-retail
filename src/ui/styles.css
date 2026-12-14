@@ -1316,7 +1316,7 @@ tfoot td {
 
 .quick-cash-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 5px;
   margin-bottom: 8px;
 }
@@ -1823,7 +1823,7 @@ tfoot td {
     grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   }
   .quick-cash-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
   .kpi-grid {
     grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
