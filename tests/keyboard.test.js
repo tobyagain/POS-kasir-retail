@@ -23,6 +23,16 @@ test('matchKey normalisasi', () => {
   assert.equal(matchKey(fakeEvent('1', { alt: true })), 'alt+1');
   assert.equal(matchKey(fakeEvent('ArrowLeft', { alt: true })), 'alt+arrowleft');
   assert.equal(matchKey(fakeEvent('R', { ctrl: true, shift: true })), 'ctrl+shift+r');
+  assert.equal(matchKey(fakeEvent('F1')), 'f1');
+  assert.equal(matchKey(fakeEvent('F2')), 'f2');
+  assert.equal(matchKey(fakeEvent('F4')), 'f4');
+  assert.equal(matchKey(fakeEvent('F9')), 'f9');
+  assert.equal(matchKey(fakeEvent('F10')), 'f10');
+  assert.equal(matchKey(fakeEvent('=', { alt: true })), 'alt+=');
+  assert.equal(matchKey(fakeEvent('-', { alt: true })), 'alt+-');
+  assert.equal(matchKey(fakeEvent('H', { alt: true })), 'alt+h');
+  assert.equal(matchKey(fakeEvent('P', { alt: true })), 'alt+p');
+  assert.equal(matchKey(fakeEvent('R', { alt: true })), 'alt+r');
 });
 
 test('shortcut dieksekusi & preventDefault', () => {

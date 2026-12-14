@@ -159,9 +159,10 @@ async function renderKasir() {
             </label>
           </div>
           <div style="font-size:11px; color:var(--text-mute); margin-top:7px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
-            <span><span class="shortcut-hint">Ctrl+K</span> fokus</span>
+            <span><span class="shortcut-hint">F2</span> fokus</span>
             <span><span class="shortcut-hint">Enter</span> tambah</span>
             <span><span class="shortcut-hint">↑↓</span> pilih</span>
+            <span><span class="shortcut-hint">Alt+±</span> qty</span>
             <span><span class="shortcut-hint">Esc</span> bersih</span>
           </div>
           <div class="kasir-cat-row" id="kasir-cat-row">
@@ -184,8 +185,8 @@ async function renderKasir() {
               <span id="cart-summary-badge" class="badge badge-neutral">0 item</span>
             </div>
             <div style="display:flex; align-items:center; gap:6px;">
-              <button type="button" class="secondary btn-sm" data-action="riwayat" title="Riwayat Transaksi (Ctrl+H)">
-                Riwayat <span class="shortcut-hint">Ctrl+H</span>
+              <button type="button" class="secondary btn-sm" data-action="riwayat" title="Riwayat Transaksi (Alt+H)">
+                Riwayat <span class="shortcut-hint">Alt+H</span>
               </button>
               <button type="button" class="secondary btn-sm" data-action="reset-keranjang" title="Transaksi Baru (Ctrl+B)">
                 Bersihkan <span class="shortcut-hint">Ctrl+B</span>
@@ -220,7 +221,7 @@ async function renderKasir() {
           </div>
 
           <div class="quick-cash-grid">
-            <button type="button" class="quick-cash-btn" data-action="quick-cash" data-amount="exact">Uang Pas</button>
+            <button type="button" class="quick-cash-btn" data-action="quick-cash" data-amount="exact" title="Tunai Uang Pas (F9 / Alt+P)">Uang Pas <span class="shortcut-hint">F9</span></button>
             <button type="button" class="quick-cash-btn" data-action="quick-cash" data-amount="10000">10rb</button>
             <button type="button" class="quick-cash-btn" data-action="quick-cash" data-amount="20000">20rb</button>
             <button type="button" class="quick-cash-btn" data-action="quick-cash" data-amount="50000">50rb</button>
@@ -242,8 +243,8 @@ async function renderKasir() {
           </div>
 
           <div id="after-sale-actions" style="display:none; margin-bottom:8px;">
-            <button data-action="cetak-ulang" style="width:100%; padding:9px; background:var(--warn); color:#fff; border:none; border-radius:8px; cursor:pointer; font-weight:700; font-size:13px;">
-              Cetak Ulang Struk Terakhir
+            <button data-action="cetak-ulang" style="width:100%; padding:9px; background:var(--warn); color:#fff; border:none; border-radius:8px; cursor:pointer; font-weight:700; font-size:13px;" title="Cetak Ulang Struk Terakhir (F10 / Alt+R)">
+              Cetak Ulang Struk Terakhir <span class="shortcut-hint">F10</span>
             </button>
           </div>
 
@@ -831,7 +832,10 @@ function setBtnBayarDisabled(v) {
 }
 
 async function cetakUlang() {
-  if (!lastSaleId) return;
+  if (!lastSaleId) {
+    showToast('Belum ada transaksi terakhir untuk dicetak ulang', 'info');
+    return;
+  }
   try {
     const { getPenjualan } = await import('../services/saleService.js');
     const sale = await getPenjualan(lastSaleId);
@@ -868,33 +872,53 @@ function resetKeranjang() {
   renderPembayaran();
 }
 
+function getTargetCartIndex() {
+  if (activeCartIndex >= 0 && keranjang[activeCartIndex]) return activeCartIndex;
+  return keranjang.length - 1;
+}
+
 let kasirShortcutReady = false;
 function initKasirShortcuts() {
   if (kasirShortcutReady) return;
   kasirShortcutReady = true;
   const T = 'kasir';
 
-  registerShortcut('f6', () => {
+  const editLastPrice = () => {
     if (keranjang.length === 0) { showInlineError('Keranjang kosong'); return false; }
     const i = Math.max(0, keranjang.length - 1);
     setActiveCartRow(i);
     focusElement(`[data-harga-index="${i}"]`);
-  }, { tab: T, allowInInput: true });
+  };
+  registerShortcut('f4', editLastPrice, { tab: T, allowInInput: true });
+  registerShortcut('f6', editLastPrice, { tab: T, allowInInput: true });
 
-  registerShortcut('alt+arrowleft', () => {
-    if (activeCartIndex >= 0) ubahQty(activeCartIndex, -1);
-  }, { tab: T, allowInInput: true });
-
-  registerShortcut('alt+arrowright', () => {
-    if (activeCartIndex >= 0) ubahQty(activeCartIndex, 1);
-  }, { tab: T, allowInInput: true });
+  const decQty = () => {
+    const i = getTargetCartIndex();
+    if (i >= 0) ubahQty(i, -1);
+  };
+  const incQty = () => {
+    const i = getTargetCartIndex();
+    if (i >= 0) ubahQty(i, 1);
+  };
+  registerShortcut('alt+-', decQty, { tab: T, allowInInput: true });
+  registerShortcut('alt+=', incQty, { tab: T, allowInInput: true });
+  registerShortcut('alt++', incQty, { tab: T, allowInInput: true });
+  registerShortcut('-', decQty, { tab: T });
+  registerShortcut('+', incQty, { tab: T });
+  registerShortcut('=', incQty, { tab: T });
+  registerShortcut('alt+arrowleft', decQty, { tab: T, allowInInput: true });
+  registerShortcut('alt+arrowright', incQty, { tab: T, allowInInput: true });
 
   registerShortcut('delete', () => {
-    if (activeCartIndex >= 0 && keranjang[activeCartIndex]) hapusItem(activeCartIndex);
+    const i = getTargetCartIndex();
+    if (i >= 0 && keranjang[i]) hapusItem(i);
   }, { tab: T });
 
   registerShortcut('f7', () => focusElement('#input-diskon-nota'), { tab: T, allowInInput: true });
   registerShortcut('f8', () => focusElement('#input-tunai'), { tab: T, allowInInput: true });
+
+  registerShortcut('f9', () => bayarQuickCash('exact'), { tab: T, allowInInput: true });
+  registerShortcut('alt+p', () => bayarQuickCash('exact'), { tab: T, allowInInput: true });
 
   registerShortcut('alt+q', () => bayarMetodeSisa('qris'), { tab: T, allowInInput: true });
 
@@ -906,7 +930,11 @@ function initKasirShortcuts() {
 
   registerShortcut('ctrl+b', () => resetKeranjang(), { tab: T, allowInInput: true });
 
+  registerShortcut('alt+h', () => window.showRiwayatPenjualan(), { tab: T, allowInInput: true });
   registerShortcut('ctrl+h', () => window.showRiwayatPenjualan(), { tab: T, allowInInput: true });
+
+  registerShortcut('f10', () => cetakUlang(), { tab: T, allowInInput: true });
+  registerShortcut('alt+r', () => cetakUlang(), { tab: T, allowInInput: true });
 
   registerShortcut('escape', () => {
     const search = document.getElementById('input-search-produk');

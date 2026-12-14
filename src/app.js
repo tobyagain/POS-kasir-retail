@@ -38,8 +38,28 @@ function setSidebarExpanded(expanded, { persist = false } = {}) {
   put('meta', { key: 'sidebarExpanded', value: Boolean(expanded) }).catch(() => {});
 }
 
+function setShortcutModalOpen(open) {
+  const modal = document.getElementById('shortcut-modal');
+  if (!modal) return;
+  modal.hidden = !open;
+}
+
 // Event delegation untuk tombol dinamis. Hindari inline onclick + interpolasi data user.
 function initDynamicActions() {
+  document.getElementById('shortcut-modal')?.addEventListener('click', (e) => {
+    if (e.target.id === 'shortcut-modal') setShortcutModalOpen(false);
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const modal = document.getElementById('shortcut-modal');
+    if (modal && !modal.hidden) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setShortcutModalOpen(false);
+    }
+  }, true);
+
   document.addEventListener('click', async (e) => {
     const el = e.target.closest('[data-action-global]');
     if (!el) return;
@@ -47,6 +67,11 @@ function initDynamicActions() {
     const value = el.dataset.value;
     const value2 = el.dataset.value2;
     if (action === 'goto-shift') document.querySelector('.tab-btn[data-tab="shift"]')?.click();
+    if (action === 'toggle-shortcut-help') {
+      const modal = document.getElementById('shortcut-modal');
+      setShortcutModalOpen(Boolean(modal?.hidden));
+    }
+    if (action === 'close-shortcut-help') setShortcutModalOpen(false);
     if (action === 'toggle-sidebar') {
       const sidebar = document.getElementById('sidebar');
       setSidebarExpanded(!sidebar?.classList.contains('expanded'), { persist: true });
@@ -233,7 +258,13 @@ window.refreshTopbar = refreshTopbar;
     bindTabNavigation();
     startContextClock();
 
-    // Ctrl+K hanya bermakna di kasir (fokus search produk)
+    // Global bantuan shortcut & fokus cepat pencarian produk
+    registerShortcut('f1', () => {
+      const modal = document.getElementById('shortcut-modal');
+      setShortcutModalOpen(Boolean(modal?.hidden));
+    }, { allowInInput: true });
+    registerShortcut('f2', () => { focusElement('#input-search-produk'); }, { tab: 'kasir', allowInInput: true });
+    registerShortcut('/', () => { focusElement('#input-search-produk'); }, { tab: 'kasir' });
     registerShortcut('ctrl+k', () => { focusElement('#input-search-produk'); }, { tab: 'kasir', allowInInput: true });
 
     await refreshTopbar();
