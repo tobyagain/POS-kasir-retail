@@ -1,10 +1,111 @@
-// UI Pengaturan — identitas toko, printer, laci, backup, arsip
+// UI Pengaturan — Identitas toko (+ logo), tema, printer, laci, metode bayar, backup, arsip
 import { getByKey, put } from '../data/db.js';
 import { pairBluetoothPrinter } from '../services/printService.js';
 import { exportDatabase, importDatabase } from '../services/reportService.js';
 import { autoArchiveOldData, restoreArchive } from '../services/archiveService.js';
+import {
+  getBackupStatus,
+  setAutoBackupOnShiftClose,
+  pickBackupFolder,
+  clearBackupFolder,
+  performBackup,
+} from '../services/backupService.js';
+import { THEMES, getThemeMeta, saveTheme, getStoreInitials } from './theme.js';
+import { escapeHtml, formatWaktu, showToast } from './utils.js';
+
+function resizeImageToDataUrl(file, maxSize = 256) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Gagal membaca file gambar'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Format gambar tidak valid'));
+      img.onload = () => {
+        const scale = Math.min(1, maxSize / Math.max(img.width || 1, img.height || 1));
+        const w = Math.max(1, Math.round((img.width || maxSize) * scale));
+        const h = Math.max(1, Math.round((img.height || maxSize) * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/png'));
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function syncThemeCardsUI(themeId) {
+  const meta = getThemeMeta(themeId);
+  document.querySelectorAll('.theme-card').forEach((card) => {
+    card.classList.toggle('active', card.dataset.value === meta.id);
+  });
+  const sum = document.getElementById('meta-summary-tema');
+  if (sum) sum.textContent = `${meta.name} (${meta.mode})`;
+}
+window.syncThemeCardsUI = syncThemeCardsUI;
+
+function bindPengaturanDelegation() {
+  const panel = document.querySelector('[data-panel="pengaturan"]');
+  if (!panel || panel.dataset.pengaturanBound === '1') return;
+  panel.dataset.pengaturanBound = '1';
+
+  panel.addEventListener('click', async (e) => {
+    const target = e.target.closest('[data-action-pengaturan]');
+    if (!target) return;
+    const action = target.dataset.actionPengaturan;
+    const value = target.dataset.value;
+
+    if (action === 'toggle-accordion') window.toggleAccordion(value);
+    if (action === 'select-theme') {
+      const meta = await saveTheme(value);
+      syncThemeCardsUI(meta.id);
+      showToast(`Tema "${meta.name}" diterapkan`, 'success');
+    }
+    if (action === 'upload-logo') {
+      document.getElementById('input-logo-toko')?.click();
+    }
+    if (action === 'remove-logo') {
+      await put('meta', { key: 'tokoLogo', value: '' });
+      const toko = (await getByKey('meta', 'toko'))?.value || { nama: 'POS Retail' };
+      const box = document.getElementById('pengaturan-logo-preview');
+      if (box) box.textContent = getStoreInitials(toko.nama);
+      target.disabled = true;
+      await window.refreshTopbar?.();
+      showToast('Logo dihapus — kembali ke monogram toko', 'info');
+    }
+    if (action === 'pair-bluetooth') window.pairPrinterBluetooth();
+    if (action === 'export-backup') window.exportBackup();
+    if (action === 'import-backup') window.importBackup();
+    if (action === 'pick-backup-folder') {
+      try {
+        const res = await pickBackupFolder();
+        const label = document.getElementById('backup-folder-label');
+        if (label) label.textContent = `Folder aktif: ${res.folderName}`;
+        const clearBtn = document.getElementById('btn-clear-backup-folder');
+        if (clearBtn) clearBtn.disabled = false;
+        showToast(`Folder backup aktif: ${res.folderName}`, 'success');
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+        showToast('Gagal pilih folder: ' + err.message, 'error');
+      }
+    }
+    if (action === 'clear-backup-folder') {
+      await clearBackupFolder();
+      const label = document.getElementById('backup-folder-label');
+      if (label) label.textContent = 'Belum dipilih (otomatis unduh ke folder Downloads)';
+      target.disabled = true;
+      showToast('Folder backup dilepas', 'info');
+    }
+    if (action === 'archive-old') window.archiveOldData();
+    if (action === 'restore-archive') window.restoreArchiveFile();
+  });
+}
 
 export async function initPengaturanUI() {
+  bindPengaturanDelegation();
   await renderPengaturan();
 }
 
@@ -12,39 +113,44 @@ window.pairPrinterBluetooth = async () => {
   try {
     const result = await pairBluetoothPrinter();
     if (result.success) {
-      alert(`Printer terpair: ${result.name}`);
+      showToast(`Printer terpair: ${result.name}`, 'success');
     } else {
-      alert(`Gagal pair: ${result.error}`);
+      showToast(`Gagal pair: ${result.error}`, 'error');
     }
   } catch (err) {
-    alert(`Error: ${err.message}`);
+    showToast(`Error: ${err.message}`, 'error');
   }
 };
 
 window.toggleAccordion = (id) => {
   const content = document.getElementById(`content-${id}`);
   const arrow = document.getElementById(`arrow-${id}`);
-  
+  if (!content || !arrow) return;
   content.classList.toggle('open');
   arrow.classList.toggle('open');
 };
 
 window.exportBackup = async () => {
   try {
-    const backup = await exportDatabase();
-    const json = JSON.stringify(backup, null, 2);
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `pos-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    alert('✅ Backup berhasil diexport');
+    const res = await performBackup({ label: 'manual' });
+    const msg = res.method === 'folder'
+      ? `Backup tersimpan ke folder "${res.folderName}" (${res.filename})`
+      : `Backup berhasil diunduh (${res.filename})`;
+    showToast(msg, 'success');
+    await window.refreshTopbar?.();
+    await updateBackupSummaryMeta();
   } catch (err) {
-    alert('❌ Gagal export: ' + err.message);
+    showToast('Gagal backup: ' + err.message, 'error');
   }
 };
+
+async function updateBackupSummaryMeta() {
+  const status = await getBackupStatus();
+  const sum = document.getElementById('meta-summary-backup');
+  if (sum) {
+    sum.textContent = `${status.autoBackupOnShiftClose ? 'Auto-Shift ON' : 'Manual'} · ${status.backupTerakhir ? `Terakhir: ${formatWaktu(status.backupTerakhir)}` : 'Belum pernah backup'}`;
+  }
+}
 
 window.importBackup = () => {
   const input = document.createElement('input');
@@ -54,37 +160,36 @@ window.importBackup = () => {
     const file = e.target.files[0];
     if (!file) return;
 
-    const konfirm = confirm('⚠️ Import backup akan MENIMPA semua data saat ini.\n\nData lama akan hilang permanen. Yakin?');
+    const konfirm = confirm('Import backup akan MENIMPA semua data saat ini.\n\nData lama akan hilang permanen. Yakin?');
     if (!konfirm) return;
 
     try {
       const text = await file.text();
       const backup = JSON.parse(text);
       await importDatabase(backup);
-      alert('✅ Backup berhasil diimport.\n\nHalaman akan refresh.');
-      setTimeout(() => location.reload(), 1000);
+      alert('Backup berhasil diimport.\n\nHalaman akan refresh.');
+      setTimeout(() => location.reload(), 400);
     } catch (err) {
-      alert('❌ Gagal import: ' + err.message);
+      showToast('Gagal import: ' + err.message, 'error');
     }
   };
   input.click();
 };
 
-// Arsip data lama (>1 tahun)
 window.archiveOldData = async () => {
   const konfirm = confirm(
-    '📦 Arsipkan data transaksi >1 tahun?\n\n' +
-    '✅ Database aktif jadi lebih cepat\n' +
-    '✅ File arsip ter-download (simpan aman)\n' +
-    '⚠️ Data lama terhapus dari database aktif (bisa restore kapan saja)\n\n' +
+    'Arsipkan data transaksi >1 tahun?\n\n' +
+    '- Database aktif jadi lebih cepat\n' +
+    '- File arsip ter-download (simpan aman)\n' +
+    '- Data lama terhapus dari database aktif (bisa restore kapan saja)\n\n' +
     'Lanjut?'
   );
   if (!konfirm) return;
 
   try {
-    const counts = await autoArchiveOldData(12); // 12 bulan
+    const counts = await autoArchiveOldData(12);
     alert(
-      `✅ Arsip berhasil!\n\n` +
+      `Arsip berhasil!\n\n` +
       `Dihapus dari database:\n` +
       `- ${counts.sales} penjualan\n` +
       `- ${counts.purchases} barang masuk\n` +
@@ -93,14 +198,12 @@ window.archiveOldData = async () => {
       `- ${counts.stockMoves} mutasi stok\n\n` +
       `File arsip sudah didownload. Simpan aman untuk audit nanti.`
     );
-    // Refresh UI
-    setTimeout(() => location.reload(), 500);
+    setTimeout(() => location.reload(), 400);
   } catch (err) {
-    alert('❌ Gagal arsip: ' + err.message);
+    showToast('Gagal arsip: ' + err.message, 'error');
   }
 };
 
-// Restore arsip dari file
 window.restoreArchiveFile = () => {
   const input = document.createElement('input');
   input.type = 'file';
@@ -110,9 +213,9 @@ window.restoreArchiveFile = () => {
     if (!file) return;
 
     const konfirm = confirm(
-      '📂 Restore arsip ini?\n\n' +
-      '✅ Data dari arsip akan masuk kembali ke database\n' +
-      'ℹ️ Data existing tidak tertimpa (merge safe)\n\n' +
+      'Restore arsip ini?\n\n' +
+      '- Data dari arsip akan masuk kembali ke database\n' +
+      '- Data existing tidak tertimpa (merge safe)\n\n' +
       'Lanjut?'
     );
     if (!konfirm) return;
@@ -122,7 +225,7 @@ window.restoreArchiveFile = () => {
       const archive = JSON.parse(text);
       const result = await restoreArchive(archive);
       alert(
-        `✅ Restore berhasil!\n\n` +
+        `Restore berhasil!\n\n` +
         `Dikembalikan:\n` +
         `- ${result.restored.sales} penjualan\n` +
         `- ${result.restored.purchases} barang masuk\n` +
@@ -131,237 +234,326 @@ window.restoreArchiveFile = () => {
         `- ${result.restored.stockMoves} mutasi stok\n\n` +
         `Halaman akan refresh.`
       );
-      setTimeout(() => location.reload(), 1000);
+      setTimeout(() => location.reload(), 400);
     } catch (err) {
-      alert('❌ Gagal restore arsip: ' + err.message);
+      showToast('Gagal restore arsip: ' + err.message, 'error');
     }
   };
   input.click();
 };
 
+function renderSwitchRow({ name, title, desc, checked, disabled = false }) {
+  return `
+    <label class="switch-row">
+      <span class="switch-info">
+        <div class="switch-title">${escapeHtml(title)}</div>
+        ${desc ? `<div class="switch-desc">${escapeHtml(desc)}</div>` : ''}
+      </span>
+      <span class="switch">
+        <input type="checkbox" name="${escapeHtml(name)}" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''}>
+        <span class="switch-track"></span>
+      </span>
+    </label>
+  `;
+}
+
 async function renderPengaturan() {
-  const toko = await getByKey('meta', 'toko');
-  const printerEnabled = await getByKey('meta', 'printerEnabled');
-  const printerWidth = await getByKey('meta', 'printerWidth');
-  const drawerEnabled = await getByKey('meta', 'drawerEnabled');
-  const printMethod = await getByKey('meta', 'printMethod');
-  const resetStrukBulanan = await getByKey('meta', 'resetStrukBulanan');
+  const toko = (await getByKey('meta', 'toko'))?.value || { nama: 'Toko Saya', alamat: '', telp: '' };
+  const logoRaw = (await getByKey('meta', 'tokoLogo'))?.value || '';
+  const tokoLogo = typeof logoRaw === 'string' && logoRaw.startsWith('data:image/') ? logoRaw : '';
+  const activeThemeId = (await getByKey('meta', 'uiTheme'))?.value || document.documentElement.dataset.theme || 'slate-teal';
+  const activeTheme = getThemeMeta(activeThemeId);
+  const printerEnabled = (await getByKey('meta', 'printerEnabled'))?.value ?? false;
+  const printerWidth = (await getByKey('meta', 'printerWidth'))?.value || '58';
+  const drawerEnabled = (await getByKey('meta', 'drawerEnabled'))?.value ?? false;
+  const printMethod = (await getByKey('meta', 'printMethod'))?.value || 'browser';
+  const resetStrukBulanan = (await getByKey('meta', 'resetStrukBulanan'))?.value ?? true;
+  const metodeBayarAktif = (await getByKey('meta', 'metodeBayarAktif'))?.value || ['tunai', 'qris'];
+  const backupStatus = await getBackupStatus();
 
   const container = document.querySelector('[data-panel="pengaturan"]');
   container.innerHTML = `
-    <div style="height:calc(100vh - 120px); display:flex; flex-direction:column; overflow:hidden;">
-    <div style="flex:1; overflow-y:auto;">
-    <style>
-      .accordion-section { margin-bottom: 1rem; }
-      .accordion-header {
-        background: #fff;
-        padding: 1rem 1.5rem;
-        border-radius: 8px;
-        cursor: pointer;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        box-shadow: 0 1px 3px rgba(0,0,0,0.1);
-        transition: all 0.2s;
-      }
-      .accordion-header:hover { background: #f8fafc; }
-      .accordion-header h2 { margin: 0; font-size: 18px; color: #0284c7; }
-      .accordion-arrow { 
-        font-size: 20px; 
-        transition: transform 0.2s;
-        color: #64748b;
-      }
-      .accordion-arrow.open { transform: rotate(180deg); }
-      .accordion-content {
-        max-height: 0;
-        overflow: hidden;
-        transition: max-height 0.3s ease-out;
-      }
-      .accordion-content.open { 
-        max-height: 1000px;
-        transition: max-height 0.5s ease-in;
-      }
-      .accordion-body {
-        background: #fff;
-        padding: 1.5rem;
-        margin-top: 4px;
-        border-radius: 8px;
-        box-shadow: 0 1px 3px rgba(0,0,0,0.08);
-      }
-    </style>
-
-    <div class="accordion-section">
-      <div class="accordion-header" onclick="window.toggleAccordion('toko')">
-        <h2>🏪 Identitas Toko</h2>
-        <span class="accordion-arrow" id="arrow-toko">▼</span>
-      </div>
-      <div class="accordion-content" id="content-toko">
-        <div class="accordion-body">
-          <form id="form-toko" style="max-width:600px;">
-            <div class="mb-1">
-              <label>Nama Toko <span class="text-red">*</span></label>
-              <input type="text" name="nama" value="${toko.value?.nama || ''}" required style="width:100%;">
-            </div>
-            <div class="mb-1">
-              <label>Alamat</label>
-              <textarea name="alamat" rows="3" style="width:100%;">${toko.value?.alamat || ''}</textarea>
-            </div>
-            <div class="mb-1">
-              <label>Telp / WhatsApp</label>
-              <input type="text" name="telp" value="${toko.value?.telp || ''}" style="width:100%;">
-            </div>
-            <button type="submit" class="primary" style="width:100%;">Simpan</button>
-          </form>
+    <div class="page-shell">
+      <div class="page-header">
+        <div>
+          <h2 class="page-title">Pengaturan</h2>
+          <div class="page-subtitle">Konfigurasi identitas &amp; logo toko, tema warna, printer struk, metode bayar, dan backup lokal</div>
         </div>
       </div>
-    </div>
 
-    <!-- Printer & Laci -->
-    <div class="accordion-section">
-      <div class="accordion-header" onclick="window.toggleAccordion('printer')">
-        <h2>🖨️ Printer & Laci Kas</h2>
-        <span class="accordion-arrow" id="arrow-printer">▼</span>
-      </div>
-      <div class="accordion-content" id="content-printer">
-        <div class="accordion-body">
-          <form id="form-printer">
-            <div class="mb-1">
-              <label>
-                <input type="checkbox" name="printerEnabled" ${printerEnabled.value ? 'checked' : ''}>
-                Aktifkan Printer
-              </label>
+      <div class="page-scroll">
+        <div style="max-width:780px;">
+          <div class="accordion-section">
+            <div class="accordion-header" data-action-pengaturan="toggle-accordion" data-value="toko">
+              <h2>Identitas &amp; Logo Toko</h2>
+              <span class="accordion-meta" id="meta-summary-toko">${escapeHtml(toko.nama || 'Belum diisi')}${tokoLogo ? ' · Logo kustom' : ''}</span>
+              <span class="accordion-arrow" id="arrow-toko">▼</span>
             </div>
-            <div class="mb-1">
-              <label>Lebar Kertas</label>
-              <select name="printerWidth">
-                <option value="58" ${printerWidth.value === '58' ? 'selected' : ''}>58mm</option>
-                <option value="80" ${printerWidth.value === '80' ? 'selected' : ''}>80mm</option>
-              </select>
-            </div>
-            <div class="mb-1">
-              <label>
-                <input type="checkbox" name="drawerEnabled" ${drawerEnabled.value ? 'checked' : ''}>
-                Buka Laci Kas Otomatis
-              </label>
-            </div>
-            <div class="mb-1">
-              <label>Metode Cetak</label>
-              <select name="printMethod">
-                <option value="browser" ${printMethod.value === 'browser' ? 'selected' : ''}>Browser (Windows)</option>
-                <option value="escpos" ${printMethod.value === 'escpos' ? 'selected' : ''}>ESC/POS (Android Bluetooth)</option>
-              </select>
-            </div>
-            <p style="font-size:12px; color:#64748b; margin-top:8px; padding:8px; background:#f0f9ff; border-radius:4px;">
-              Mode browser: cetak via window.print(). Laci diatur di driver printer.<br>
-              Mode ESC/POS: Bluetooth printer (Android/Chrome). Pair printer dulu di bawah.
-            </p>
-            <div style="display:flex; gap:8px; margin-top:1rem;">
-              <button type="submit" class="primary" style="flex:1;">Simpan</button>
-              <button type="button" class="secondary" onclick="window.pairPrinterBluetooth()">Pair Bluetooth</button>
-            </div>
-          </form>
-        </div>
-      </div>
-    </div>
+            <div class="accordion-content" id="content-toko">
+              <div class="accordion-body">
+                <div class="logo-upload-row">
+                  <div class="logo-preview-box" id="pengaturan-logo-preview">${tokoLogo ? '' : escapeHtml(getStoreInitials(toko.nama))}</div>
+                  <div style="flex:1; min-width:180px;">
+                    <div style="font-size:13.5px; font-weight:700; color:var(--text);">Logo Toko (Offline)</div>
+                    <div style="font-size:12px; color:var(--text-mute); margin-top:2px;">
+                      Tampil di sidebar pojok kiri atas. Otomatis dikompres <=256px dan disimpan lokal di perangkat.
+                    </div>
+                  </div>
+                  <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <input type="file" id="input-logo-toko" accept="image/*" style="display:none;">
+                    <button type="button" class="secondary btn-sm" data-action-pengaturan="upload-logo">Upload Logo</button>
+                    <button type="button" id="btn-remove-logo" class="secondary btn-sm btn-danger" data-action-pengaturan="remove-logo" ${tokoLogo ? '' : 'disabled'}>Hapus</button>
+                  </div>
+                </div>
 
-    <!-- Backup & Restore -->
-    <div class="accordion-section">
-      <div class="accordion-header" onclick="window.toggleAccordion('backup')">
-        <h2>💾 Backup & Restore</h2>
-        <span class="accordion-arrow" id="arrow-backup">▼</span>
-      </div>
-      <div class="accordion-content" id="content-backup">
-        <div class="accordion-body" style="background:linear-gradient(135deg, #fef3c7 0%, #fde68a 100%); border:2px solid #f59e0b;">
-          <p style="color:#92400e; font-size:13px; margin-bottom:1rem; line-height:1.5;">
-            <strong>Export:</strong> Download semua data (produk, penjualan, shift, kas) sebagai file JSON.<br>
-            <strong>Import:</strong> Restore dari file JSON backup. ⚠️ Data lama akan tertimpa!
-          </p>
-          <div style="display:flex; gap:8px;">
-            <button onclick="window.exportBackup()" class="primary" style="flex:1; background:#10b981;">
-              📥 Export Backup
-            </button>
-            <button onclick="window.importBackup()" class="secondary" style="flex:1; background:#fee2e2; color:#dc2626; border-color:#dc2626;">
-              📤 Import Backup
-            </button>
+                <form id="form-toko">
+                  <div class="mb-1">
+                    <label>Nama Toko <span class="text-red">*</span></label>
+                    <input type="text" name="nama" value="${escapeHtml(toko.nama || '')}" required style="width:100%;">
+                  </div>
+                  <div class="mb-1">
+                    <label>Alamat</label>
+                    <textarea name="alamat" rows="2" style="width:100%;">${escapeHtml(toko.alamat || '')}</textarea>
+                  </div>
+                  <div class="mb-2">
+                    <label>Telp / WhatsApp</label>
+                    <input type="text" name="telp" value="${escapeHtml(toko.telp || '')}" style="width:100%;">
+                  </div>
+                  <button type="submit" class="primary" style="width:100%;">Simpan Identitas Toko</button>
+                </form>
+              </div>
+            </div>
           </div>
-          <div style="margin-top:1rem; padding:12px; background:#fff; border-radius:6px; font-size:12px; color:#64748b;">
-            💡 <strong>Tips:</strong> Export backup secara berkala (misal: setiap akhir bulan) untuk keamanan data.
-          </div>
-        </div>
-      </div>
-    </div>
 
-    <!-- Arsip Data Lama (NEW) -->
-    <div class="accordion-section">
-      <div class="accordion-header" onclick="window.toggleAccordion('arsip')">
-        <h2>📦 Arsip Data</h2>
-        <span class="accordion-arrow" id="arrow-arsip">▼</span>
-      </div>
-      <div class="accordion-content" id="content-arsip">
-        <div class="accordion-body" style="background:linear-gradient(135deg, #dbeafe 0%, #bfdbfe 100%); border:2px solid #0284c7;">
-          <p style="color:#1e40af; font-size:13px; margin-bottom:1rem; line-height:1.5;">
-            <strong>Masalah:</strong> Data transaksi bertahun-tahun bikin query laporan lambat.<br>
-            <strong>Solusi:</strong> Arsipkan data >1 tahun (download JSON terpisah), hapus dari database aktif. Restore kapan butuh audit.
-          </p>
-          <div style="display:flex; gap:8px; margin-bottom:1rem;">
-            <button onclick="window.archiveOldData()" class="primary" style="flex:1; background:#f59e0b;">
-              📦 Arsip Data >1 Tahun
-            </button>
-            <button onclick="window.restoreArchiveFile()" class="secondary" style="flex:1;">
-              📂 Restore Arsip
-            </button>
-          </div>
-          <div style="padding:12px; background:#fff; border-radius:6px; font-size:12px; color:#64748b;">
-            ⚡ <strong>Performa:</strong> Arsip rutin (misal tiap 6-12 bulan) jaga database tetap cepat.<br>
-            💾 File arsip tersimpan terpisah, tidak hilang kalau clear browser data.
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Pengaturan Umum -->
-    <div class="accordion-section">
-      <div class="accordion-header" onclick="window.toggleAccordion('umum')">
-        <h2>⚙️ Pengaturan Umum</h2>
-        <span class="accordion-arrow" id="arrow-umum">▼</span>
-      </div>
-      <div class="accordion-content" id="content-umum">
-        <div class="accordion-body">
-          <form id="form-umum">
-            <div class="mb-1">
-              <label>
-                <input type="checkbox" name="resetStrukBulanan" ${resetStrukBulanan.value ? 'checked' : ''}>
-                Reset nomor struk tiap bulan
-              </label>
-              <p style="font-size:12px; color:#64748b; margin-top:4px; margin-left:24px;">
-                Format: TRX-YYMM-NNNN (misal: TRX-2608-0001). Nomor urut reset otomatis setiap bulan baru.
-              </p>
+          <div class="accordion-section">
+            <div class="accordion-header" data-action-pengaturan="toggle-accordion" data-value="tema">
+              <h2>Tampilan &amp; Tema Warna</h2>
+              <span class="accordion-meta" id="meta-summary-tema">${escapeHtml(activeTheme.name)} (${escapeHtml(activeTheme.mode)})</span>
+              <span class="accordion-arrow" id="arrow-tema">▼</span>
             </div>
-            <button type="submit" class="primary" style="width:100%; margin-top:1rem;">Simpan</button>
-          </form>
+            <div class="accordion-content" id="content-tema">
+              <div class="accordion-body">
+                <p style="font-size:12.5px; color:var(--text-soft); margin-bottom:10px;">
+                  Pilih tema favorit untuk kenyamanan mata siang/malam. Anda juga bisa ganti cepat lewat tombol <strong>Tema</strong> di pojok kiri bawah.
+                </p>
+                <div class="theme-grid">
+                  ${THEMES.map((t) => `
+                    <button type="button" class="theme-card ${t.id === activeTheme.id ? 'active' : ''}" data-action-pengaturan="select-theme" data-value="${escapeHtml(t.id)}">
+                      <div class="theme-card-top">
+                        <span class="swatch-group">
+                          ${t.swatches.map((hex) => `<span class="swatch-dot" style="background:${escapeHtml(hex)};"></span>`).join('')}
+                        </span>
+                        <span class="badge badge-neutral" style="font-size:10.5px;">${escapeHtml(t.mode)}</span>
+                      </div>
+                      <div class="theme-card-name">${escapeHtml(t.name)}</div>
+                      <div class="theme-card-tag">${escapeHtml(t.tag)}</div>
+                    </button>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="accordion-section">
+            <div class="accordion-header" data-action-pengaturan="toggle-accordion" data-value="printer">
+              <h2>Printer &amp; Laci Kas</h2>
+              <span class="accordion-meta" id="meta-summary-printer">${printerEnabled ? 'Aktif' : 'Preview'} · ${escapeHtml(printerWidth)}mm · ${escapeHtml(printMethod)}</span>
+              <span class="accordion-arrow" id="arrow-printer">▼</span>
+            </div>
+            <div class="accordion-content" id="content-printer">
+              <div class="accordion-body">
+                <form id="form-printer">
+                  ${renderSwitchRow({
+                    name: 'printerEnabled',
+                    title: 'Aktifkan Printer',
+                    desc: 'Jika mati, struk ditampilkan sebagai preview HTML saat transaksi selesai',
+                    checked: printerEnabled
+                  })}
+                  ${renderSwitchRow({
+                    name: 'drawerEnabled',
+                    title: 'Buka Laci Kas Otomatis',
+                    desc: 'Berlaku langsung pada metode ESC/POS; mode browser diatur via driver printer',
+                    checked: drawerEnabled
+                  })}
+
+                  <div style="display:grid; grid-template-columns:1fr 1fr; gap:1rem; margin-top:0.85rem;">
+                    <div>
+                      <label>Lebar Kertas</label>
+                      <select name="printerWidth" style="width:100%;">
+                        <option value="58" ${printerWidth === '58' ? 'selected' : ''}>58mm (32 kolom)</option>
+                        <option value="80" ${printerWidth === '80' ? 'selected' : ''}>80mm (48 kolom)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label>Metode Cetak</label>
+                      <select name="printMethod" style="width:100%;">
+                        <option value="browser" ${printMethod === 'browser' ? 'selected' : ''}>Browser (Windows)</option>
+                        <option value="escpos" ${printMethod === 'escpos' ? 'selected' : ''}>ESC/POS (Android Bluetooth)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div style="display:flex; gap:8px; margin-top:1rem;">
+                    <button type="submit" class="primary" style="flex:1;">Simpan Pengaturan Printer</button>
+                    <button type="button" class="secondary" data-action-pengaturan="pair-bluetooth">Pair Bluetooth</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+
+          <div class="accordion-section">
+            <div class="accordion-header" data-action-pengaturan="toggle-accordion" data-value="umum">
+              <h2>Pengaturan Umum &amp; Metode Bayar</h2>
+              <span class="accordion-meta" id="meta-summary-umum">${escapeHtml(metodeBayarAktif.join(', ').toUpperCase())} · Reset: ${resetStrukBulanan ? 'Bulanan' : 'Terus'}</span>
+              <span class="accordion-arrow" id="arrow-umum">▼</span>
+            </div>
+            <div class="accordion-content" id="content-umum">
+              <div class="accordion-body">
+                <form id="form-umum">
+                  ${renderSwitchRow({
+                    name: 'resetStrukBulanan',
+                    title: 'Reset nomor struk tiap bulan',
+                    desc: 'Format TRX-YYMM-NNNN kembali ke 0001 setiap ganti bulan',
+                    checked: resetStrukBulanan
+                  })}
+
+                  <div style="margin-top:0.85rem; padding-top:0.75rem; border-top:1px solid var(--border);">
+                    <div style="font-weight:700; font-size:13px; color:var(--text); margin-bottom:4px;">Metode Bayar Aktif di Kasir</div>
+                    ${renderSwitchRow({ name: 'metodeTunaiDisabled', title: 'Tunai', desc: 'Selalu aktif untuk transaksi laci kas', checked: true, disabled: true })}
+                    ${renderSwitchRow({ name: 'metodeQris', title: 'QRIS', desc: 'Shortcut cepat Alt+Q di Kasir', checked: metodeBayarAktif.includes('qris') })}
+                    ${renderSwitchRow({ name: 'metodeTransfer', title: 'Transfer Bank', desc: 'Tampilkan tombol Transfer di layar Kasir', checked: metodeBayarAktif.includes('transfer') })}
+                    ${renderSwitchRow({ name: 'metodeKartu', title: 'Kartu (Debit/Kredit)', desc: 'Tampilkan tombol Kartu di layar Kasir', checked: metodeBayarAktif.includes('kartu') })}
+                  </div>
+
+                  <button type="submit" class="primary mt-2" style="width:100%;">Simpan Pengaturan</button>
+                </form>
+              </div>
+            </div>
+          </div>
+
+          <div class="accordion-section">
+            <div class="accordion-header" data-action-pengaturan="toggle-accordion" data-value="backup">
+              <h2>Backup &amp; Restore</h2>
+              <span class="accordion-meta" id="meta-summary-backup">${backupStatus.autoBackupOnShiftClose ? 'Auto-Shift ON' : 'Manual'} · ${backupStatus.backupTerakhir ? `Terakhir: ${formatWaktu(backupStatus.backupTerakhir)}` : 'Belum pernah backup'}</span>
+              <span class="accordion-arrow" id="arrow-backup">▼</span>
+            </div>
+            <div class="accordion-content" id="content-backup">
+              <div class="accordion-body notice-warn">
+                ${renderSwitchRow({
+                  name: 'autoBackupOnShiftClose',
+                  title: 'Auto-Backup Setiap Tutup Shift',
+                  desc: 'Otomatis simpan file JSON backup setiap kali kasir menutup shift',
+                  checked: backupStatus.autoBackupOnShiftClose
+                })}
+
+                <div class="backup-folder-box">
+                  <div style="flex:1; min-width:200px;">
+                    <div id="backup-folder-label" style="font-size:13px; font-weight:700; color:var(--text);">
+                      ${backupStatus.hasFolder ? `Folder aktif: ${escapeHtml(backupStatus.folderName)}` : 'Belum dipilih (otomatis unduh ke folder Downloads)'}
+                    </div>
+                    <div style="font-size:11.5px; color:var(--text-mute); margin-top:2px;">
+                      Tips: pilih folder Google Drive / OneDrive di PC agar otomatis tersinkron ke cloud.
+                    </div>
+                  </div>
+                  ${backupStatus.fsSupported ? `
+                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                      <button type="button" class="secondary btn-sm" data-action-pengaturan="pick-backup-folder">Pilih Folder Backup</button>
+                      <button type="button" id="btn-clear-backup-folder" class="secondary btn-sm btn-danger" data-action-pengaturan="clear-backup-folder" ${backupStatus.hasFolder ? '' : 'disabled'}>Lepas</button>
+                    </div>
+                  ` : `
+                    <span class="badge badge-neutral">Simpan via Unduhan Browser</span>
+                  `}
+                </div>
+
+                <p style="font-size:12.5px; margin-bottom:0.85rem; line-height:1.5;">
+                  <strong>Backup:</strong> Simpan seluruh produk, penjualan, shift, kas, stok &amp; logo ke file JSON.<br>
+                  <strong>Import:</strong> Pulihkan dari file JSON backup. Data aktif saat ini akan ditimpa.
+                </p>
+                <div style="display:flex; gap:8px;">
+                  <button type="button" data-action-pengaturan="export-backup" class="primary" style="flex:1;">Backup Sekarang</button>
+                  <button type="button" data-action-pengaturan="import-backup" class="secondary btn-danger" style="flex:1;">Import Backup</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="accordion-section">
+            <div class="accordion-header" data-action-pengaturan="toggle-accordion" data-value="arsip">
+              <h2>Arsip Data Lama</h2>
+              <span class="accordion-meta">Data &gt; 1 tahun</span>
+              <span class="accordion-arrow" id="arrow-arsip">▼</span>
+            </div>
+            <div class="accordion-content" id="content-arsip">
+              <div class="accordion-body notice-info">
+                <p style="font-size:13px; margin-bottom:1rem; line-height:1.5;">
+                  Arsipkan transaksi &gt; 1 tahun ke file JSON terpisah agar database tetap ringan. Shift yang masih terbuka tidak akan tersentuh, dan arsip bisa di-restore kapan saja.
+                </p>
+                <div style="display:flex; gap:8px;">
+                  <button data-action-pengaturan="archive-old" class="primary" style="flex:1;">Arsip Data &gt;1 Tahun</button>
+                  <button data-action-pengaturan="restore-archive" class="secondary" style="flex:1;">Restore Arsip</button>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
-    </div>
-    </div>
     </div>
   `;
 
-  // Handler form toko
+  if (tokoLogo) {
+    const previewBox = document.getElementById('pengaturan-logo-preview');
+    if (previewBox) {
+      const img = document.createElement('img');
+      img.src = tokoLogo;
+      img.alt = toko.nama || 'Logo Toko';
+      previewBox.appendChild(img);
+    }
+  }
+
+  document.getElementById('input-logo-toko').onchange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await resizeImageToDataUrl(file, 256);
+      await put('meta', { key: 'tokoLogo', value: dataUrl });
+      const previewBox = document.getElementById('pengaturan-logo-preview');
+      if (previewBox) {
+        previewBox.innerHTML = '';
+        const img = document.createElement('img');
+        img.src = dataUrl;
+        img.alt = toko.nama || 'Logo Toko';
+        previewBox.appendChild(img);
+      }
+      const removeBtn = document.getElementById('btn-remove-logo');
+      if (removeBtn) removeBtn.disabled = false;
+      await window.refreshTopbar?.();
+      showToast('Logo toko disimpan', 'success');
+    } catch (err) {
+      showToast('Gagal memuat logo: ' + err.message, 'error');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
   document.getElementById('form-toko').onsubmit = async (e) => {
     e.preventDefault();
     const form = e.target;
+    const nama = form.nama.value.trim();
     await put('meta', {
       key: 'toko',
       value: {
-        nama: form.nama.value.trim(),
+        nama,
         alamat: form.alamat.value.trim(),
         telp: form.telp.value.trim()
       }
     });
-    alert('✅ Identitas toko disimpan');
+    const sum = document.getElementById('meta-summary-toko');
+    if (sum) sum.textContent = nama || 'Belum diisi';
+    await window.refreshTopbar?.();
+    showToast('Identitas toko disimpan', 'success');
   };
 
-  // Handler form printer
   document.getElementById('form-printer').onsubmit = async (e) => {
     e.preventDefault();
     const form = e.target;
@@ -369,16 +561,35 @@ async function renderPengaturan() {
     await put('meta', { key: 'printerWidth', value: form.printerWidth.value });
     await put('meta', { key: 'drawerEnabled', value: form.drawerEnabled.checked });
     await put('meta', { key: 'printMethod', value: form.printMethod.value });
-    alert('✅ Pengaturan printer disimpan');
+    const sum = document.getElementById('meta-summary-printer');
+    if (sum) sum.textContent = `${form.printerEnabled.checked ? 'Aktif' : 'Preview'} · ${form.printerWidth.value}mm · ${form.printMethod.value}`;
+    showToast('Pengaturan printer disimpan', 'success');
   };
 
-  // Handler form umum
   document.getElementById('form-umum').onsubmit = async (e) => {
     e.preventDefault();
     const form = e.target;
+    const metode = ['tunai'];
+    if (form.metodeQris.checked) metode.push('qris');
+    if (form.metodeTransfer.checked) metode.push('transfer');
+    if (form.metodeKartu.checked) metode.push('kartu');
+
     await put('meta', { key: 'resetStrukBulanan', value: form.resetStrukBulanan.checked });
-    alert('✅ Pengaturan disimpan');
+    await put('meta', { key: 'metodeBayarAktif', value: metode });
+    const sum = document.getElementById('meta-summary-umum');
+    if (sum) sum.textContent = `${metode.join(', ').toUpperCase()} · Reset: ${form.resetStrukBulanan.checked ? 'Bulanan' : 'Terus'}`;
+    showToast('Pengaturan umum & metode bayar disimpan', 'success');
   };
+
+  const autoBackupSwitch = document.querySelector('#content-backup input[name="autoBackupOnShiftClose"]');
+  if (autoBackupSwitch) {
+    autoBackupSwitch.addEventListener('change', async (e) => {
+      const enabled = Boolean(e.target.checked);
+      await setAutoBackupOnShiftClose(enabled);
+      await updateBackupSummaryMeta();
+      showToast(enabled ? 'Auto-backup tutup shift diaktifkan' : 'Auto-backup tutup shift dimatikan', 'info');
+    });
+  }
 }
 
 window.initPengaturanUI = initPengaturanUI;

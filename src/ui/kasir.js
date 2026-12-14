@@ -1,19 +1,38 @@
-// UI Kasir — Redesign: 2-tone Blue+Green, keyboard shortcuts (PRD-POS-KEYBOARD-FLOW)
+// UI Kasir — High-contrast retail workspace, keyboard-first + touch-friendly
 import { cariByBarcode, listProduk } from '../services/productService.js';
-import { simpanPenjualan, listPenjualan } from '../services/saleService.js';
+import { simpanPenjualan } from '../services/saleService.js';
 import { getShiftTerbuka } from '../services/shiftService.js';
 import { cetakStruk } from '../services/printService.js';
+import { getByKey } from '../data/db.js';
 import { bindNumericInput, readNumericInput } from './numeric-input.js';
 import { registerShortcut, focusElement } from './keyboardShortcuts.js';
 import { validateCheckout, hitungKembalianTunai } from '../core/checkout.js';
+import { escapeHtml, formatRupiah, showToast } from './utils.js';
 
 let keranjang = [];
 let shiftAktif = null;
 let produkList = [];
+let metodeBayarAktif = ['tunai', 'qris'];
+let activeKategori = '';
 let selectedResultIndex = -1;
 let activeCartIndex = -1;
 let lastSaleId = null;
-let kasirRendered = false; // tandai DOM kasir sudah pernah dirender untuk shift aktif ini
+let kasirRendered = false;
+let pembayaranList = [];
+let paymentInProgress = false;
+let hideZeroStock = (() => {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem('pos_hide_zero_stock') === '1';
+  } catch {
+    return false;
+  }
+})();
+
+async function loadMetodeBayarAktif() {
+  const saved = (await getByKey('meta', 'metodeBayarAktif'))?.value;
+  const valid = Array.isArray(saved) && saved.length > 0 ? saved : ['tunai', 'qris'];
+  metodeBayarAktif = valid.includes('tunai') ? valid : ['tunai', ...valid];
+}
 
 export async function initKasirUI() {
   const shiftTerbaru = await getShiftTerbuka();
@@ -25,24 +44,27 @@ export async function initKasirUI() {
     return;
   }
 
-  // Shift berganti (tutup/buka baru) atau keranjang belum pernah dirender untuk shift ini
   const shiftSama = shiftAktif && shiftAktif.id === shiftTerbaru.id;
   if (!shiftSama) {
     keranjang = [];
+    pembayaranList = [];
+    lastSaleId = null;
+    activeKategori = '';
     shiftAktif = shiftTerbaru;
   }
 
   produkList = await listProduk({ aktif: true });
+  await loadMetodeBayarAktif();
 
   if (kasirRendered && document.getElementById('input-search-produk')) {
-    // DOM masih utuh: cukup re-bind listener yang hilang (kalau ada) & re-render tampilan
-    // supaya keranjang yang sudah ada kembali terlihat tanpa reset state.
-    rebindIfDetached();
-    renderProdukGrid();
+    bindKasirPanelDelegation();
+    renderMetodeBayarButtons();
+    renderCategoryChips();
+    renderProdukGrid(document.getElementById('input-search-produk')?.value.trim().toLowerCase() || '');
     renderKeranjang();
     renderPembayaran();
     const search = document.getElementById('input-search-produk');
-    if (search) { search.focus(); }
+    if (search) search.focus();
   } else {
     await renderKasir();
     kasirRendered = true;
@@ -51,18 +73,40 @@ export async function initKasirUI() {
   initKasirShortcuts();
 }
 
-// Deteksi listener click utama kasir masih menempel di panel.
-// Listener di-bind di bindKasirEvents() saat render; tidak ikut hilang oleh innerHTML
-// kecuali panel-nya dibuang (mis. tampilan Riwayat mengganti innerHTML container).
-// Untuk amannya kita re-bind saja (listener click delegation tertimpa di panel yang sama).
-let kasirPanelEl = null;
-function rebindIfDetached() {
+function bindKasirPanelDelegation() {
   const panel = document.querySelector('[data-panel="kasir"]');
-  if (panel !== kasirPanelEl) {
-    kasirPanelEl = panel;
-    bindKasirEvents();
-    rebindNumeric();
-  }
+  if (!panel || panel.dataset.kasirEventsBound === '1') return;
+  panel.dataset.kasirEventsBound = '1';
+
+  panel.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-action]');
+    if (!btn) return;
+    const action = btn.dataset.action;
+    const index = btn.dataset.index !== undefined ? parseInt(btn.dataset.index, 10) : null;
+
+    if (action === 'riwayat') window.showRiwayatPenjualan();
+    if (action === 'bayar-tunai') bayarTunai();
+    if (action === 'quick-cash') bayarQuickCash(btn.dataset.amount);
+    if (action === 'bayar-qris') bayarMetodeSisa('qris');
+    if (action === 'bayar-metode') bayarMetodeSisa(btn.dataset.metode);
+    if (action === 'selesai-bayar') selesaiBayar();
+    if (action === 'reset-keranjang') resetKeranjang();
+    if (action === 'cetak-ulang') cetakUlang();
+    if (action === 'hapus-pembayaran') hapusPembayaran(index);
+    if (action === 'hapus-item') hapusItem(index);
+    if (action === 'qty-minus') ubahQty(index, -1);
+    if (action === 'qty-plus') ubahQty(index, 1);
+    if (action === 'filter-kategori') {
+      activeKategori = btn.dataset.kategori || '';
+      renderCategoryChips();
+      const q = document.getElementById('input-search-produk')?.value.trim().toLowerCase() || '';
+      renderProdukGrid(q);
+    }
+    if (action === 'produk-row') {
+      const produk = produkList.find(p => p.id === btn.dataset.produkId);
+      if (produk) tambahKeKeranjangDanRefocus(produk);
+    }
+  });
 }
 
 function rebindNumeric() {
@@ -73,154 +117,148 @@ function rebindNumeric() {
 function renderGuardShift() {
   const container = document.querySelector('[data-panel="kasir"]');
   container.innerHTML = `
-    <div style="max-width:480px; margin:3rem auto; text-align:center; padding:2rem; background:var(--danger-soft); border:1px solid #fca5a5; border-radius:var(--radius);">
-      <h2 class="text-red">⚠ Tidak Ada Shift Terbuka</h2>
-      <p class="mt-1 text-gray">Buka shift dulu di tab <strong>Shift</strong> sebelum jualan.</p>
-      <button class="primary mt-2" id="btn-goto-shift">Ke Tab Shift</button>
+    <div style="margin:auto; max-width:440px; width:100%;">
+      <div class="card text-center" style="padding:2rem;">
+        <div class="badge badge-warning mb-1">Shift Belum Dibuka</div>
+        <h2 style="font-size:20px; margin:8px 0 6px;">Mulai Shift Kasir Terlebih Dahulu</h2>
+        <p class="page-subtitle" style="margin-bottom:1.25rem;">
+          Setiap transaksi penjualan terikat pada shift aktif agar kas laci dan laporan akurat.
+        </p>
+        <button class="primary" id="btn-goto-shift" style="width:100%; padding:12px;">Buka Shift Sekarang</button>
+      </div>
     </div>
   `;
   container.querySelector('#btn-goto-shift').onclick = () =>
-    document.querySelector('[data-tab="shift"]').click();
+    document.querySelector('[data-tab="shift"]')?.click();
 }
 
 async function renderKasir() {
   const container = document.querySelector('[data-panel="kasir"]');
   container.innerHTML = `
-    <style>
-      .produk-row-active {
-        border-color: var(--accent) !important;
-        background: var(--accent-soft) !important;
-      }
-      .cart-row-active {
-        outline: 2px solid var(--accent);
-        outline-offset: -2px;
-      }
-      .inline-error {
-        background: var(--danger-soft); border: 1px solid #fca5a5; color: var(--danger);
-        padding: 8px 10px; border-radius: 8px; font-size: 12px; font-weight: 600;
-      }
-      .kasir-zone {
-        background: var(--surface);
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-        box-shadow: var(--shadow);
-      }
-      .produk-row {
-        padding: 10px 12px;
-        border: 1.5px solid var(--border);
-        border-radius: 8px;
-        cursor: pointer;
-        background: var(--surface);
-        transition: border-color 0.12s, background 0.12s;
-        margin-bottom: 6px;
-      }
-      .produk-row:hover {
-        border-color: var(--accent);
-        background: var(--accent-soft);
-      }
-    </style>
-
-    <div style="display:grid; grid-template-columns:1fr 400px; gap:12px; height:calc(100vh - 110px); padding:0;">
-
-      <!-- KIRI: PRODUK -->
-      <div style="display:flex; flex-direction:column; gap:10px; min-height:0;">
-
-        <!-- Search bar -->
+    <div class="kasir-layout">
+      <!-- KIRI: KATALOG CEPAT -->
+      <div class="kasir-col">
         <div class="kasir-zone" style="padding:12px;">
-          <input
-            type="text"
-            id="input-search-produk"
-            placeholder="Scan barcode atau ketik nama produk…"
-            style="width:100%; padding:14px 16px; font-size:17px; border:2px solid var(--accent); border-radius:8px; font-weight:500;"
-            autofocus>
-          <div style="font-size:11px; color:var(--text-mute); margin-top:8px; display:flex; gap:12px; flex-wrap:wrap;">
+          <div class="kasir-search-row">
+            <div class="search-wrap">
+              <span class="search-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="11" cy="11" r="8"></circle>
+                  <path d="m21 21-4.3-4.3"></path>
+                </svg>
+              </span>
+              <input
+                type="text"
+                id="input-search-produk"
+                placeholder="Scan barcode atau ketik nama / SKU produk…"
+                autofocus>
+            </div>
+            <label class="stock-filter-toggle" title="Sembunyikan produk dengan stok 0">
+              <input type="checkbox" id="toggle-hide-zero-stock" ${hideZeroStock ? 'checked' : ''}>
+              <span>Sembunyikan Stok 0</span>
+            </label>
+          </div>
+          <div style="font-size:11px; color:var(--text-mute); margin-top:7px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
             <span><span class="shortcut-hint">Ctrl+K</span> fokus</span>
             <span><span class="shortcut-hint">Enter</span> tambah</span>
             <span><span class="shortcut-hint">↑↓</span> pilih</span>
             <span><span class="shortcut-hint">Esc</span> bersih</span>
           </div>
+          <div class="kasir-cat-row" id="kasir-cat-row">
+            <div id="kasir-category-chips" class="chip-bar"></div>
+            <select id="kasir-category-select" class="cat-more-select" style="display:none;" aria-label="Kategori lainnya"></select>
+          </div>
         </div>
 
-        <!-- Grid Produk -->
         <div id="produk-panel" class="kasir-zone" style="padding:12px; flex:1; overflow-y:auto; min-height:0;">
-          <div id="produk-grid" style="display:grid; grid-template-columns:1fr; gap:0;"></div>
-        </div>
-
-        <!-- Info Shift -->
-        <div class="kasir-zone" style="padding:10px 14px; font-size:12px; display:flex; justify-content:space-between; align-items:center; color:var(--text-soft);">
-          <span>Shift: <strong style="color:var(--text);">${shiftAktif.kasir}</strong></span>
-          <button class="secondary" data-action="riwayat" style="padding:6px 12px; font-size:12px;">
-            Riwayat <span class="shortcut-hint">Ctrl+H</span>
-          </button>
+          <div id="produk-grid" class="produk-grid"></div>
         </div>
       </div>
 
       <!-- KANAN: KERANJANG + PEMBAYARAN -->
-      <div style="display:flex; flex-direction:column; gap:10px; min-height:0;">
+      <div class="kasir-col">
+        <div class="kasir-zone" style="padding:12px 14px; display:flex; flex-direction:column; flex:1; min-height:0;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
+            <div style="display:flex; align-items:center; gap:8px;">
+              <span style="font-size:12px; font-weight:800; color:var(--text-soft); text-transform:uppercase; letter-spacing:0.05em;">Keranjang</span>
+              <span id="cart-summary-badge" class="badge badge-neutral">0 item</span>
+            </div>
+            <div style="display:flex; align-items:center; gap:6px;">
+              <button type="button" class="secondary btn-sm" data-action="riwayat" title="Riwayat Transaksi (Ctrl+H)">
+                Riwayat <span class="shortcut-hint">Ctrl+H</span>
+              </button>
+              <button type="button" class="secondary btn-sm" data-action="reset-keranjang" title="Transaksi Baru (Ctrl+B)">
+                Bersihkan <span class="shortcut-hint">Ctrl+B</span>
+              </button>
+            </div>
+          </div>
 
-        <!-- KERANJANG -->
-        <div class="kasir-zone" style="padding:14px; display:flex; flex-direction:column; flex:1; min-height:0;">
-          <div style="font-size:12px; font-weight:700; color:var(--text-mute); text-transform:uppercase; letter-spacing:0.05em; margin-bottom:10px;">Item</div>
-
-          <div id="keranjang-content" style="flex:1; overflow-y:auto; margin-bottom:10px; min-height:0;"></div>
+          <div id="keranjang-content" style="flex:1; overflow-y:auto; margin-bottom:8px; min-height:0;"></div>
 
           <div style="border-top:1.5px solid var(--border); padding-top:10px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-              <span style="font-size:13px; color:var(--text-soft); font-weight:600;">Diskon <span class="shortcut-hint">F7</span></span>
-              <input type="text" id="input-diskon-nota" value="0" style="width:130px; text-align:right; padding:8px 10px; font-size:14px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+              <span style="font-size:13px; color:var(--text-soft); font-weight:600;">Diskon Nota <span class="shortcut-hint">F7</span></span>
+              <input type="text" id="input-diskon-nota" value="0" class="num" style="width:130px; text-align:right; padding:6px 10px; font-size:14px; font-weight:600;">
             </div>
-            <div style="display:flex; justify-content:space-between; align-items:baseline; padding:8px 0 2px 0;">
-              <span style="font-size:14px; font-weight:600; color:var(--text-soft);">TOTAL</span>
-              <span id="label-total" style="font-size:32px; font-weight:800; color:var(--accent); letter-spacing:-0.02em;">Rp 0</span>
+            <div style="display:flex; justify-content:space-between; align-items:baseline; padding:6px 10px; background:var(--accent-soft); border:1px solid var(--accent-border); border-radius:8px;">
+              <span style="font-size:13px; font-weight:700; color:var(--accent-text);">TOTAL TAGIHAN</span>
+              <span id="label-total" class="num" style="font-size:30px; font-weight:800; color:var(--accent-text); letter-spacing:-0.02em;">Rp 0</span>
             </div>
           </div>
         </div>
 
-        <!-- PEMBAYARAN -->
-        <div class="kasir-zone" style="padding:14px;">
-          <div style="font-size:12px; font-weight:700; color:var(--text-mute); text-transform:uppercase; letter-spacing:0.05em; margin-bottom:10px;">Pembayaran</div>
+        <div class="kasir-zone" style="padding:12px 14px;">
+          <div style="font-size:11.5px; font-weight:800; color:var(--text-mute); text-transform:uppercase; letter-spacing:0.05em; margin-bottom:8px;">Pembayaran</div>
 
-          <div id="payment-error" style="display:none; margin-bottom:10px;" class="inline-error"></div>
+          <div id="payment-error" style="display:none; margin-bottom:8px;" class="inline-error"></div>
 
-          <div style="display:flex; gap:8px; margin-bottom:8px;">
-            <div style="flex:1; position:relative;">
-              <input type="text" id="input-tunai" placeholder="Tunai (F8)" style="width:100%; padding:12px 14px; font-size:16px; font-weight:700; text-align:right; border:2px solid var(--ok); border-radius:8px;">
+          <div style="display:flex; gap:8px; margin-bottom:7px;">
+            <div style="flex:1;">
+              <input type="text" id="input-tunai" class="num" placeholder="Nominal tunai (F8)" style="width:100%; padding:10px 12px; font-size:16px; font-weight:700; text-align:right; border:2px solid var(--ok); border-radius:8px;">
             </div>
-            <button data-action="bayar-tunai" style="padding:12px 18px; background:var(--ok); color:#fff; border:none; border-radius:8px; cursor:pointer; font-size:14px; font-weight:700;">+ Tunai</button>
+            <button data-action="bayar-tunai" style="padding:10px 16px; background:var(--ok); color:#fff; border:none; border-radius:8px; cursor:pointer; font-size:13.5px; font-weight:700; white-space:nowrap;">+ Tunai</button>
           </div>
 
-          <button data-action="bayar-qris" style="width:100%; padding:12px; font-size:14px; font-weight:600; background:var(--surface); color:var(--accent-text); border:1.5px solid var(--accent); border-radius:8px; cursor:pointer; margin-bottom:10px;">
-            QRIS sisa tagihan <span class="shortcut-hint">Alt+Q</span>
-          </button>
+          <div class="quick-cash-grid">
+            <button type="button" class="quick-cash-btn" data-action="quick-cash" data-amount="exact">Uang Pas</button>
+            <button type="button" class="quick-cash-btn" data-action="quick-cash" data-amount="10000">10rb</button>
+            <button type="button" class="quick-cash-btn" data-action="quick-cash" data-amount="20000">20rb</button>
+            <button type="button" class="quick-cash-btn" data-action="quick-cash" data-amount="50000">50rb</button>
+            <button type="button" class="quick-cash-btn" data-action="quick-cash" data-amount="100000">100rb</button>
+          </div>
+
+          <div id="metode-nontunai-wrap" style="margin-bottom:8px;"></div>
 
           <div id="pembayaran-list" style="margin-bottom:8px;"></div>
 
-          <div id="kembalian-info" style="padding:10px 12px; background:var(--ok-soft); border-radius:8px; font-size:14px; font-weight:700; margin-bottom:10px; display:none; color:#047857;">
-            Kembalian: <span id="label-kembalian">Rp 0</span>
+          <div id="payment-status-bar" class="pay-status pay-status--due" style="display:none;">
+            <span>Sisa tagihan</span>
+            <span id="label-sisa-tagihan" class="num">Rp 0</span>
           </div>
 
-          <div id="after-sale-actions" style="display:none; margin-bottom:10px;">
-            <button data-action="cetak-ulang" style="width:100%; padding:10px; background:var(--warn); color:#fff; border:none; border-radius:8px; cursor:pointer; font-weight:700; font-size:13px;">
-              ⚠ Cetak Ulang Struk
+          <div id="kembalian-info" class="pay-status pay-status--paid" style="display:none;">
+            <span>Kembalian</span>
+            <span id="label-kembalian" class="num">Rp 0</span>
+          </div>
+
+          <div id="after-sale-actions" style="display:none; margin-bottom:8px;">
+            <button data-action="cetak-ulang" style="width:100%; padding:9px; background:var(--warn); color:#fff; border:none; border-radius:8px; cursor:pointer; font-weight:700; font-size:13px;">
+              Cetak Ulang Struk Terakhir
             </button>
           </div>
 
-          <button data-action="selesai-bayar" id="btn-bayar" style="width:100%; padding:16px; font-size:17px; font-weight:800; background:var(--accent); color:#fff; border:none; border-radius:8px; cursor:pointer; letter-spacing:0.02em;">
+          <button data-action="selesai-bayar" id="btn-bayar" class="primary" style="width:100%; padding:14px; font-size:16px; font-weight:800; letter-spacing:0.02em;">
             BAYAR <span class="shortcut-hint" style="background:rgba(255,255,255,0.2); color:#fff; border-color:transparent;">Ctrl+Enter</span>
           </button>
-
-          <button data-action="reset-keranjang" style="width:100%; padding:9px; margin-top:8px; font-size:12px; background:transparent; color:var(--text-mute); border:1px solid var(--border); border-radius:8px; cursor:pointer;">
-            Transaksi Baru <span class="shortcut-hint">Ctrl+B</span>
-          </button>
         </div>
-
       </div>
-
     </div>
   `;
 
-  bindKasirEvents();
-  kasirPanelEl = document.querySelector('[data-panel="kasir"]');
+  bindKasirPanelDelegation();
+  bindKasirInputs();
+  renderMetodeBayarButtons();
+  renderCategoryChips();
   renderProdukGrid();
   renderKeranjang();
 
@@ -228,33 +266,82 @@ async function renderKasir() {
   document.getElementById('input-diskon-nota').addEventListener('input', hitungTotal);
 }
 
-function bindKasirEvents() {
-  const panel = document.querySelector('[data-panel="kasir"]');
+function renderCategoryChips() {
+  const row = document.getElementById('kasir-cat-row');
+  const bar = document.getElementById('kasir-category-chips');
+  const select = document.getElementById('kasir-category-select');
+  if (!bar) return;
 
-  // Event delegation semua tombol data-action
-  panel.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-action]');
-    if (!btn) return;
-    const action = btn.dataset.action;
-    const index = btn.dataset.index !== undefined ? parseInt(btn.dataset.index) : null;
-
-    if (action === 'riwayat') window.showRiwayatPenjualan();
-    if (action === 'bayar-tunai') bayarTunai();
-    if (action === 'bayar-qris') bayarQRIS();
-    if (action === 'selesai-bayar') selesaiBayar();
-    if (action === 'reset-keranjang') resetKeranjang();
-    if (action === 'cetak-ulang') cetakUlang();
-    if (action === 'hapus-pembayaran') hapusPembayaran(index);
-    if (action === 'hapus-item') hapusItem(index);
-    if (action === 'qty-minus') ubahQty(index, -1);
-    if (action === 'qty-plus') ubahQty(index, 1);
-    if (action === 'produk-row') {
-      const produk = produkList.find(p => p.id === btn.dataset.produkId);
-      if (produk) tambahKeKeranjangDanRefocus(produk);
-    }
+  const counts = new Map();
+  for (const p of produkList) {
+    const c = (p.kategori || '').trim();
+    if (!c) continue;
+    counts.set(c, (counts.get(c) || 0) + 1);
+  }
+  const sortedCats = Array.from(counts.keys()).sort((a, b) => {
+    const diff = counts.get(b) - counts.get(a);
+    return diff !== 0 ? diff : a.localeCompare(b);
   });
 
-  // Search input
+  if (sortedCats.length <= 1) {
+    bar.innerHTML = '';
+    if (select) select.style.display = 'none';
+    if (row) row.style.display = 'none';
+    return;
+  }
+
+  if (row) row.style.display = 'flex';
+  const TOP_LIMIT = 6;
+  const topCats = sortedCats.slice(0, TOP_LIMIT);
+  const extraCats = sortedCats.slice(TOP_LIMIT);
+
+  bar.innerHTML = [
+    `<button type="button" class="chip ${activeKategori === '' ? 'active' : ''}" data-action="filter-kategori" data-kategori="">Semua (${produkList.length})</button>`,
+    ...topCats.map((c) => `<button type="button" class="chip ${activeKategori === c ? 'active' : ''}" data-action="filter-kategori" data-kategori="${escapeHtml(c)}">${escapeHtml(c)}</button>`)
+  ].join('');
+
+  if (select) {
+    if (extraCats.length === 0) {
+      select.style.display = 'none';
+      select.innerHTML = '';
+    } else {
+      select.style.display = 'block';
+      const extraSelected = extraCats.includes(activeKategori);
+      select.classList.toggle('active', extraSelected);
+      select.innerHTML = [
+        `<option value="">Lainnya (${extraCats.length} kategori)…</option>`,
+        ...extraCats.map((c) => `<option value="${escapeHtml(c)}" ${activeKategori === c ? 'selected' : ''}>${escapeHtml(c)} (${counts.get(c)})</option>`)
+      ].join('');
+    }
+  }
+}
+
+function renderMetodeBayarButtons() {
+  const wrap = document.getElementById('metode-nontunai-wrap');
+  if (!wrap) return;
+  const nonTunai = metodeBayarAktif.filter(m => m !== 'tunai');
+  const extras = nonTunai.filter(m => m !== 'qris');
+  let html = '';
+  if (nonTunai.includes('qris')) {
+    html += `
+      <button data-action="bayar-qris" style="width:100%; padding:10px; font-size:13.5px; font-weight:700; background:var(--surface); color:var(--accent-text); border:1.5px solid var(--accent); border-radius:8px; cursor:pointer;">
+        QRIS sisa tagihan <span class="shortcut-hint">Alt+Q</span>
+      </button>`;
+  }
+  if (extras.length > 0) {
+    html += `
+      <div style="display:flex; gap:8px; margin-top:${nonTunai.includes('qris') ? '6px' : '0'};">
+        ${extras.map(m => `
+          <button data-action="bayar-metode" data-metode="${escapeHtml(m)}" style="flex:1; padding:9px; font-size:13px; font-weight:600; background:var(--surface-2); color:var(--text); border:1.5px solid var(--border-strong); border-radius:8px; cursor:pointer;">
+            ${escapeHtml(capitalize(m))} sisa
+          </button>
+        `).join('')}
+      </div>`;
+  }
+  wrap.innerHTML = html;
+}
+
+function bindKasirInputs() {
   const inputSearch = document.getElementById('input-search-produk');
   inputSearch.addEventListener('input', () => {
     selectedResultIndex = -1;
@@ -285,18 +372,15 @@ function bindKasirEvents() {
 
     e.preventDefault();
 
-    // 1. Pilihan arrow aktif?
     const rows = currentResultRows();
     if (selectedResultIndex >= 0 && rows[selectedResultIndex]) {
       const produk = produkList.find(p => p.id === rows[selectedResultIndex].dataset.produkId);
       if (produk) { tambahKeKeranjangDanRefocus(produk); return; }
     }
 
-    // 2. Barcode exact match
     const byBarcode = await cariByBarcode(query);
     if (byBarcode) { tambahKeKeranjangDanRefocus(byBarcode); return; }
 
-    // 3. Nama fuzzy, produk pertama
     const q = query.toLowerCase();
     const byNama = produkList.find(p =>
       p.nama.toLowerCase().includes(q) || (p.barcode || '').toLowerCase().includes(q)
@@ -306,49 +390,79 @@ function bindKasirEvents() {
     showInlineError('Produk tidak ditemukan', 'search');
   });
 
-  // Enter di nominal tunai → tambah pembayaran
   document.getElementById('input-tunai').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
       bayarTunai();
     }
   });
+
+  const hideZeroEl = document.getElementById('toggle-hide-zero-stock');
+  if (hideZeroEl) {
+    hideZeroEl.addEventListener('change', (e) => {
+      hideZeroStock = Boolean(e.target.checked);
+      try {
+        localStorage.setItem('pos_hide_zero_stock', hideZeroStock ? '1' : '0');
+      } catch {
+        // Abaikan jika storage dibatasi
+      }
+      selectedResultIndex = -1;
+      renderProdukGrid(inputSearch.value.trim().toLowerCase());
+    });
+  }
+
+  const catSelect = document.getElementById('kasir-category-select');
+  if (catSelect) {
+    catSelect.addEventListener('change', (e) => {
+      activeKategori = e.target.value || '';
+      selectedResultIndex = -1;
+      renderCategoryChips();
+      renderProdukGrid(inputSearch.value.trim().toLowerCase());
+    });
+  }
 }
 
 function currentResultRows() {
   return Array.from(document.querySelectorAll('#produk-grid [data-action="produk-row"]'));
 }
 
-// Render grid produk — filter by query (lowercase), max 50 item
 function renderProdukGrid(searchQuery = '') {
   const grid = document.getElementById('produk-grid');
   if (!grid) return;
 
   let filtered = produkList;
+  if (hideZeroStock) {
+    filtered = filtered.filter(p => (p.stok || 0) > 0);
+  }
   if (searchQuery) {
-    filtered = produkList.filter(p =>
+    filtered = filtered.filter(p =>
       p.nama.toLowerCase().includes(searchQuery) ||
-      (p.barcode && p.barcode.includes(searchQuery))
+      (p.barcode && p.barcode.toLowerCase().includes(searchQuery))
     );
+  } else if (activeKategori) {
+    filtered = filtered.filter(p => (p.kategori || '').trim() === activeKategori);
   }
 
   if (filtered.length === 0) {
-    grid.innerHTML = '<div class="text-gray">Tidak ada produk</div>';
+    grid.innerHTML = '<div class="text-gray text-center" style="grid-column:1/-1; padding:2rem;">Tidak ada produk yang cocok</div>';
     return;
   }
 
-  grid.innerHTML = filtered.slice(0, 50).map(p => `
-    <div data-action="produk-row" data-produk-id="${p.id}" class="produk-row">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px;">
-        <div style="flex:1; font-weight:600; font-size:14px; color:var(--text); line-height:1.3;">${p.nama}</div>
-        <div style="font-weight:700; font-size:15px; color:var(--accent); margin-left:12px; white-space:nowrap;">${formatRupiah(p.hargaJual)}</div>
+  grid.innerHTML = filtered.slice(0, 60).map(p => {
+    const stokCls = p.stok > (p.stokMin || 5) ? 'badge-success' : p.stok > 0 ? 'badge-warning' : 'badge-danger';
+    return `
+      <div data-action="produk-row" data-produk-id="${escapeHtml(p.id)}" class="produk-card">
+        <div class="produk-card-head">
+          <div class="produk-card-name">${escapeHtml(p.nama)}</div>
+          ${p.barcode ? `<span class="produk-card-code">${escapeHtml(p.barcode)}</span>` : ''}
+        </div>
+        <div class="produk-card-foot">
+          <span class="badge ${stokCls}" style="font-size:11px; padding:1px 7px;">Stok ${p.stok}</span>
+          <div class="produk-card-price">${formatRupiah(p.hargaJual)}</div>
+        </div>
       </div>
-      <div style="display:flex; justify-content:space-between; align-items:center;">
-        <div style="font-size:11px; color:var(--text-mute);">Stok: <span style="font-weight:700; color:${p.stok > 10 ? 'var(--ok)' : p.stok > 0 ? 'var(--warn)' : 'var(--danger)'}">${p.stok}</span></div>
-        ${p.barcode ? `<div style="font-size:10px; color:var(--text-mute); font-family:monospace; background:var(--surface-2); padding:2px 6px; border-radius:4px;">${p.barcode}</div>` : ''}
-      </div>
-    </div>
-  `).join('');
+    `;
+  }).join('');
 }
 
 function moveResultSelection(delta) {
@@ -410,38 +524,44 @@ function hapusItem(index) {
 
 function renderKeranjang() {
   const container = document.getElementById('keranjang-content');
+  const badge = document.getElementById('cart-summary-badge');
   if (!container) return;
 
+  const totalQty = keranjang.reduce((sum, it) => sum + it.qty, 0);
+  if (badge) {
+    badge.textContent = keranjang.length > 0 ? `${keranjang.length} item · ${totalQty} pcs` : '0 item';
+  }
+
   if (keranjang.length === 0) {
-    container.innerHTML = '<div style="text-align:center; padding:2.5rem 1rem; color:var(--text-mute); font-size:13px;">Keranjang kosong — scan produk untuk mulai</div>';
+    container.innerHTML = '<div style="text-align:center; padding:2.5rem 1rem; color:var(--text-mute); font-size:13px;">Keranjang kosong — scan barcode atau klik produk di kiri</div>';
   } else {
     container.innerHTML = `
       <table style="width:100%; border-collapse:collapse; font-size:13px; margin-top:0; background:transparent;">
         <thead>
-          <tr style="border-bottom:1.5px solid var(--border); text-align:left;">
-            <th style="padding:6px 4px; background:transparent;">Item</th>
-            <th style="padding:6px 4px; text-align:center; width:84px; background:transparent;">Qty</th>
-            <th style="padding:6px 4px; text-align:right; width:100px; background:transparent;">Jumlah</th>
-            <th style="padding:6px 4px; width:34px; background:transparent;"></th>
+          <tr>
+            <th style="padding:6px 4px; background:var(--surface);">Item</th>
+            <th style="padding:6px 4px; text-align:center; width:88px; background:var(--surface);">Qty</th>
+            <th style="padding:6px 4px; text-align:right; width:98px; background:var(--surface);">Subtotal</th>
+            <th style="padding:6px 2px; width:30px; background:var(--surface);"></th>
           </tr>
         </thead>
         <tbody>
           ${keranjang.map((it, i) => `
-            <tr data-cart-row="${i}" class="${i === activeCartIndex ? 'cart-row-active' : ''}" style="border-bottom:1px solid var(--border);">
-              <td style="padding:8px 4px;">
-                <div style="font-weight:600; color:var(--text); margin-bottom:3px; font-size:13px;">${it.nama}</div>
-                <input type="text" inputmode="numeric" data-harga-index="${i}" value="${it.hargaJualSnapshot.toLocaleString('id-ID')}" aria-label="Harga ${it.nama}" style="width:110px; padding:4px 8px; text-align:right; font-size:12px; color:var(--text-soft);">
+            <tr data-cart-row="${i}" class="${i === activeCartIndex ? 'cart-row-active' : ''}">
+              <td style="padding:7px 4px;">
+                <div style="font-weight:600; color:var(--text); margin-bottom:3px; font-size:13px; line-height:1.25;">${escapeHtml(it.nama)}</div>
+                <input type="text" inputmode="numeric" data-harga-index="${i}" value="${it.hargaJualSnapshot.toLocaleString('id-ID')}" aria-label="Harga ${escapeHtml(it.nama)}" class="num" style="width:105px; padding:3px 7px; text-align:right; font-size:12px; color:var(--text-soft);">
               </td>
-              <td style="padding:8px 4px; text-align:center;">
-                <div style="display:flex; align-items:center; justify-content:center; gap:4px;">
-                  <button data-action="qty-minus" data-index="${i}" style="width:26px; height:26px; padding:0; background:var(--surface-2); border:1px solid var(--border); border-radius:6px; cursor:pointer; font-weight:700; font-size:15px; color:var(--text-soft);">−</button>
-                  <span style="font-weight:700; min-width:28px; text-align:center; font-size:14px;">${it.qty}</span>
-                  <button data-action="qty-plus" data-index="${i}" style="width:26px; height:26px; padding:0; background:var(--surface-2); border:1px solid var(--border); border-radius:6px; cursor:pointer; font-weight:700; font-size:15px; color:var(--text-soft);">+</button>
+              <td style="padding:7px 4px; text-align:center;">
+                <div class="stepper">
+                  <button data-action="qty-minus" data-index="${i}" class="stepper-btn">−</button>
+                  <span class="stepper-val">${it.qty}</span>
+                  <button data-action="qty-plus" data-index="${i}" class="stepper-btn">+</button>
                 </div>
               </td>
-              <td data-total-item style="padding:8px 4px; text-align:right; font-weight:700; color:var(--accent); font-size:14px;">${formatRupiah(it.subtotal)}</td>
-              <td style="padding:8px 4px; text-align:center;">
-                <button data-action="hapus-item" data-index="${i}" style="width:26px; height:26px; padding:0; background:var(--danger-soft); color:var(--danger); border:none; border-radius:6px; cursor:pointer; font-weight:700; font-size:15px;" title="Hapus (Delete)">×</button>
+              <td data-total-item class="num" style="padding:7px 4px; text-align:right; font-weight:700; color:var(--accent-text); font-size:13.5px;">${formatRupiah(it.subtotal)}</td>
+              <td style="padding:7px 2px; text-align:center;">
+                <button data-action="hapus-item" data-index="${i}" class="btn-danger" style="width:24px; height:24px; padding:0; border-radius:6px; cursor:pointer; font-weight:700; font-size:14px; line-height:1;" title="Hapus (Delete)">×</button>
               </td>
             </tr>
           `).join('')}
@@ -470,7 +590,6 @@ function renderKeranjang() {
       if (e.key === 'Enter') {
         e.preventDefault();
         applyHarga();
-        // lanjut ke qty control item yang sama
         const row = input.closest('tr');
         row.querySelector('[data-action="qty-plus"]')?.focus();
       }
@@ -487,25 +606,24 @@ function setActiveCartRow(i) {
   );
 }
 
-// Pembayaran
-let pembayaranList = [];
-let paymentInProgress = false;
-
 function showInlineError(msg, where = 'payment') {
   clearInlineError();
   if (where === 'payment') {
     const el = document.getElementById('payment-error');
-    el.textContent = '⚠ ' + msg;
-    el.style.display = 'block';
+    if (el) {
+      el.textContent = msg;
+      el.style.display = 'block';
+    }
   } else {
-    // search error → pin di atas grid
     const grid = document.getElementById('produk-grid');
-    const warn = document.createElement('div');
-    warn.id = 'search-error';
-    warn.className = 'inline-error';
-    warn.style.marginBottom = '8px';
-    warn.textContent = '⚠ ' + msg;
-    grid.prepend(warn);
+    if (grid) {
+      const warn = document.createElement('div');
+      warn.id = 'search-error';
+      warn.className = 'inline-error';
+      warn.style.gridColumn = '1 / -1';
+      warn.textContent = msg;
+      grid.prepend(warn);
+    }
   }
 }
 
@@ -539,7 +657,34 @@ function bayarTunai() {
   renderPembayaran();
 }
 
-function bayarQRIS() {
+function bayarQuickCash(amountAttr) {
+  const totalNetto = hitungTotalNetto();
+  if (keranjang.length === 0 || totalNetto <= 0) {
+    showInlineError('Keranjang kosong atau total 0');
+    focusElement('#input-search-produk');
+    return;
+  }
+  const dibayar = pembayaranList.reduce((s, p) => s + p.jumlah, 0);
+  let nominal = 0;
+  if (amountAttr === 'exact') {
+    nominal = totalNetto - dibayar;
+    if (nominal <= 0) {
+      showInlineError('Tagihan sudah lunas');
+      return;
+    }
+  } else {
+    nominal = Number(amountAttr);
+  }
+  if (!Number.isSafeInteger(nominal) || nominal <= 0) return;
+
+  pembayaranList.push({ metode: 'tunai', jumlah: nominal });
+  clearInlineError();
+  renderPembayaran();
+}
+
+function bayarMetodeSisa(metode) {
+  if (!['qris', 'transfer', 'kartu'].includes(metode)) return;
+  if (!metodeBayarAktif.includes(metode)) return;
   const totalNetto = hitungTotalNetto();
   if (totalNetto <= 0) {
     showInlineError('Keranjang kosong atau total 0');
@@ -550,7 +695,7 @@ function bayarQRIS() {
     showInlineError('Sudah lunas');
     return;
   }
-  pembayaranList.push({ metode: 'qris', jumlah: sisa });
+  pembayaranList.push({ metode, jumlah: sisa });
   clearInlineError();
   renderPembayaran();
 }
@@ -562,21 +707,16 @@ function hapusPembayaran(index) {
 
 function renderPembayaran() {
   const container = document.getElementById('pembayaran-list');
-  const kembalianInfo = document.getElementById('kembalian-info');
   if (!container) return;
-
-  const totalNetto = hitungTotalNetto();
-  const dibayar = pembayaranList.reduce((sum, p) => sum + p.jumlah, 0);
-  const kembalian = hitungKembalian(dibayar, totalNetto, pembayaranList);
 
   if (pembayaranList.length > 0) {
     container.innerHTML = `
-      <div style="background:var(--surface-2); padding:8px 12px; border-radius:8px; border:1px solid var(--border);">
+      <div style="background:var(--surface-2); padding:6px 10px; border-radius:8px; border:1px solid var(--border);">
         ${pembayaranList.map((p, i) => `
-          <div style="display:flex; justify-content:space-between; align-items:center; padding:4px 0;">
-            <span style="font-weight:600; color:var(--text-soft); font-size:13px;">${capitalize(p.metode)}</span>
-            <span style="font-weight:700; color:var(--text); font-size:13px;">${formatRupiah(p.jumlah)}</span>
-            <button data-action="hapus-pembayaran" data-index="${i}" style="padding:2px 8px; background:var(--danger-soft); color:var(--danger); border:none; border-radius:5px; cursor:pointer; font-weight:700; font-size:13px;">×</button>
+          <div style="display:flex; justify-content:space-between; align-items:center; padding:3px 0;">
+            <span style="font-weight:600; color:var(--text-soft); font-size:13px;">${escapeHtml(capitalize(p.metode))}</span>
+            <span class="num" style="font-weight:700; color:var(--text); font-size:13px;">${formatRupiah(p.jumlah)}</span>
+            <button data-action="hapus-pembayaran" data-index="${i}" class="btn-danger" style="padding:2px 7px; border-radius:5px; cursor:pointer; font-weight:700; font-size:12px;">×</button>
           </div>
         `).join('')}
       </div>
@@ -585,19 +725,35 @@ function renderPembayaran() {
     container.innerHTML = '';
   }
 
-  if (kembalian > 0) {
-    kembalianInfo.style.display = 'block';
-    document.getElementById('label-kembalian').textContent = formatRupiah(kembalian);
-  } else {
-    kembalianInfo.style.display = 'none';
-  }
-
   hitungTotal();
 }
 
-// Kembalian hanya dari kelebihan uang tunai (QRIS pas, tidak dihitung)
-function hitungKembalian(dibayar, totalNetto, list) {
-  return hitungKembalianTunai(list, totalNetto);
+function renderPaymentStatus(totalNetto) {
+  const statusBar = document.getElementById('payment-status-bar');
+  const sisaEl = document.getElementById('label-sisa-tagihan');
+  const kembalianInfo = document.getElementById('kembalian-info');
+  const kembalianEl = document.getElementById('label-kembalian');
+  if (!statusBar || !kembalianInfo) return;
+
+  if (keranjang.length === 0 || totalNetto <= 0) {
+    statusBar.style.display = 'none';
+    kembalianInfo.style.display = 'none';
+    return;
+  }
+
+  const dibayar = pembayaranList.reduce((sum, p) => sum + p.jumlah, 0);
+  if (dibayar < totalNetto) {
+    statusBar.style.display = 'flex';
+    if (sisaEl) sisaEl.textContent = formatRupiah(totalNetto - dibayar);
+    kembalianInfo.style.display = 'none';
+  } else {
+    statusBar.style.display = 'none';
+    const kembalian = hitungKembalianTunai(pembayaranList, totalNetto);
+    kembalianInfo.style.display = 'flex';
+    if (kembalianEl) {
+      kembalianEl.textContent = kembalian > 0 ? formatRupiah(kembalian) : 'Rp 0 (Uang Pas)';
+    }
+  }
 }
 
 function hitungTotalNetto() {
@@ -608,11 +764,12 @@ function hitungTotalNetto() {
 }
 
 function hitungTotal() {
+  const totalNetto = hitungTotalNetto();
   const el = document.getElementById('label-total');
-  if (el) el.textContent = formatRupiah(hitungTotalNetto());
+  if (el) el.textContent = formatRupiah(totalNetto);
+  renderPaymentStatus(totalNetto);
 }
 
-// Validasi sebelum simpan — dari core agar bisa dites tanpa DOM
 async function selesaiBayar() {
   if (paymentInProgress) return;
 
@@ -631,7 +788,7 @@ async function selesaiBayar() {
   paymentInProgress = true;
   setBtnBayarDisabled(true);
   try {
-    await simpanPenjualan({
+    const savedSale = await simpanPenjualan({
       shiftId: shiftAktif.id,
       items: keranjang,
       diskonNota,
@@ -639,24 +796,26 @@ async function selesaiBayar() {
       kasir: shiftAktif.kasir
     });
 
-    const sales = await listPenjualan({ shiftId: shiftAktif.id });
-    lastSaleId = sales[0]?.id || null;
+    lastSaleId = savedSale?.id || null;
+    produkList = await listProduk({ aktif: true });
 
-    // Cetak. Gagal cetak TIDAK membatalkan transaksi; tawarkan cetak ulang.
     let cetakGagal = false;
-    if (lastSaleId) {
+    let cetakErrMsg = '';
+    if (savedSale) {
       try {
-        await cetakStruk(sales[0]);
+        await cetakStruk(savedSale);
       } catch (err) {
         console.error('Cetak gagal:', err);
         cetakGagal = true;
+        cetakErrMsg = err.message;
       }
     }
 
     resetKeranjang();
+    showToast(`Transaksi ${savedSale?.noStruk || ''} tersimpan`, 'success');
     if (cetakGagal) {
       document.getElementById('after-sale-actions').style.display = 'block';
-      showInlineError('Transaksi tersimpan, tapi cetak gagal. Gunakan Cetak Ulang.');
+      showInlineError(`Transaksi tersimpan, tapi cetak gagal (${cetakErrMsg}). Gunakan Cetak Ulang.`);
     }
   } catch (err) {
     showInlineError('Gagal simpan: ' + err.message);
@@ -668,7 +827,7 @@ async function selesaiBayar() {
 
 function setBtnBayarDisabled(v) {
   const btn = document.getElementById('btn-bayar');
-  if (btn) { btn.disabled = v; btn.style.opacity = v ? '0.5' : '1'; }
+  if (btn) { btn.disabled = v; }
 }
 
 async function cetakUlang() {
@@ -690,20 +849,25 @@ function resetKeranjang() {
   keranjang = [];
   pembayaranList = [];
   activeCartIndex = -1;
+  selectedResultIndex = -1;
+  const afterSale = document.getElementById('after-sale-actions');
+  if (afterSale) afterSale.style.display = 'none';
   const diskonInput = document.getElementById('input-diskon-nota');
   if (diskonInput) diskonInput.value = '0';
+  const tunaiInput = document.getElementById('input-tunai');
+  if (tunaiInput) tunaiInput.value = '';
   const searchInput = document.getElementById('input-search-produk');
   if (searchInput) {
     searchInput.value = '';
     searchInput.focus();
   }
   clearInlineError();
+  renderCategoryChips();
   renderProdukGrid();
   renderKeranjang();
   renderPembayaran();
 }
 
-// Shortcut lokal kasir — didaftarkan sekali, difilter per tab
 let kasirShortcutReady = false;
 function initKasirShortcuts() {
   if (kasirShortcutReady) return;
@@ -732,7 +896,7 @@ function initKasirShortcuts() {
   registerShortcut('f7', () => focusElement('#input-diskon-nota'), { tab: T, allowInInput: true });
   registerShortcut('f8', () => focusElement('#input-tunai'), { tab: T, allowInInput: true });
 
-  registerShortcut('alt+q', () => bayarQRIS(), { tab: T, allowInInput: true });
+  registerShortcut('alt+q', () => bayarMetodeSisa('qris'), { tab: T, allowInInput: true });
 
   registerShortcut('alt+backspace', () => {
     if (pembayaranList.length > 0) hapusPembayaran(pembayaranList.length - 1);
@@ -744,22 +908,16 @@ function initKasirShortcuts() {
 
   registerShortcut('ctrl+h', () => window.showRiwayatPenjualan(), { tab: T, allowInInput: true });
 
-  registerShortcut('escape', (e) => {
-    // Kalau fokus di luar search: kembalikan ke search. Di search: bersihkan.
+  registerShortcut('escape', () => {
     const search = document.getElementById('input-search-produk');
-    if (document.activeElement === search) return false; // biar handler input yang urus
+    if (document.activeElement === search) return false;
     clearInlineError();
     focusElement('#input-search-produk');
   }, { tab: T });
-}
-
-function formatRupiah(n) {
-  return 'Rp ' + n.toLocaleString('id-ID');
 }
 
 function capitalize(str) {
   return str.charAt(0).toUpperCase() + str.slice(1);
 }
 
-// Stub lama yang masih direferensikan riwayat-penjualan.js dkk — aman dihapus setelah cek.
 window.initKasirUI = initKasirUI;

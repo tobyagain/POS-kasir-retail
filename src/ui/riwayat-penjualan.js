@@ -2,56 +2,74 @@
 import { listPenjualan, voidPenjualan } from '../services/saleService.js';
 import { getShiftTerbuka } from '../services/shiftService.js';
 import { cetakStruk } from '../services/printService.js';
+import { escapeHtml, formatRupiah, formatJam, showToast } from './utils.js';
 
 export async function showRiwayatPenjualan() {
   const shiftAktif = await getShiftTerbuka();
-  
+
   if (!shiftAktif) {
-    alert('Tidak ada shift terbuka');
+    showToast('Tidak ada shift terbuka', 'warn');
     return;
   }
 
   const sales = await listPenjualan({ shiftId: shiftAktif.id, includeVoid: true });
+  const validSales = sales.filter(s => !s.void);
+  const voidCount = sales.length - validSales.length;
+  const totalOmzet = validSales.reduce((sum, s) => sum + Number(s.totalNetto || 0), 0);
 
   const container = document.querySelector('[data-panel="kasir"]');
   container.innerHTML = `
-    <div style="height:calc(100vh - 120px); display:flex; flex-direction:column; overflow:hidden;">
-      <div class="flex gap-2 mb-2" style="align-items:center;">
-        <button class="secondary" data-action-global="back-kasir">← Kembali ke Kasir</button>
-        <h2 style="margin:0;">Riwayat Penjualan (Shift Aktif)</h2>
+    <div class="page-shell">
+      <div class="page-header">
+        <div style="display:flex; align-items:center; gap:12px;">
+          <button class="secondary" data-action-global="back-kasir">← Kembali ke Kasir</button>
+          <div>
+            <h2 class="page-title">Riwayat Penjualan Shift</h2>
+            <div class="page-subtitle">Kasir: ${escapeHtml(shiftAktif.kasir)}</div>
+          </div>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <span class="badge badge-success">${validSales.length} Valid</span>
+          ${voidCount > 0 ? `<span class="badge badge-danger">${voidCount} Void</span>` : ''}
+          <span class="badge badge-info num">Omzet: ${formatRupiah(totalOmzet)}</span>
+        </div>
       </div>
 
-      <div style="flex:1; overflow-y:auto;">
-        <table>
-          <thead>
-            <tr>
-              <th>No. Struk</th>
-              <th>Waktu</th>
-              <th>Item</th>
-              <th>Total</th>
-              <th>Metode</th>
-              <th>Status</th>
-              <th>Aksi</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${sales.length === 0 ? '<tr><td colspan="7" class="text-gray" style="text-align:center;">Belum ada transaksi</td></tr>' : ''}
-            ${sales.map(s => `
-              <tr ${s.void ? 'style="opacity:0.5; text-decoration:line-through;"' : ''}>
-                <td>${s.noStruk}</td>
-                <td>${formatWaktu(s.tanggal)}</td>
-                <td>${s.items.length} item</td>
-                <td class="text-right">${formatRupiah(s.totalNetto)}</td>
-                <td>${s.pembayaran.map(p => p.metode).join(', ')}</td>
-                <td>${s.void ? '<span class="text-red">VOID</span>' : '<span class="text-green">OK</span>'}</td>
-                <td>
-                  <button class="secondary" data-action-global="reprint" data-value="${s.id}">Cetak</button>
-                  ${!s.void ? `<button class="secondary" data-action-global="void-transaksi" data-value="${s.id}" data-value2="${s.noStruk}">Void</button>` : ''}
-                </td>
+      <div class="page-scroll">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>No. Struk</th>
+                <th>Waktu</th>
+                <th class="text-right">Item</th>
+                <th class="text-right">Total</th>
+                <th>Metode</th>
+                <th>Status</th>
+                <th>Aksi</th>
               </tr>
-            `).join('')}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              ${sales.length === 0 ? '<tr><td colspan="7" class="text-gray text-center" style="padding:2rem;">Belum ada transaksi pada shift ini</td></tr>' : ''}
+              ${sales.map(s => `
+                <tr ${s.void ? 'style="opacity:0.55;"' : ''}>
+                  <td style="font-weight:600; ${s.void ? 'text-decoration:line-through;' : ''}">${escapeHtml(s.noStruk)}</td>
+                  <td style="color:var(--text-soft);">${formatJam(s.tanggal)}</td>
+                  <td class="text-right">${s.items.length} item</td>
+                  <td class="text-right font-bold" style="${s.void ? 'text-decoration:line-through;' : ''}">${formatRupiah(s.totalNetto)}</td>
+                  <td style="text-transform:capitalize;">${escapeHtml(s.pembayaran.map(p => p.metode).join(', '))}</td>
+                  <td>${s.void ? `<span class="badge badge-danger" title="${escapeHtml(s.voidAlasan || '')}">VOID</span>` : '<span class="badge badge-success">OK</span>'}</td>
+                  <td>
+                    <div style="display:flex; gap:6px;">
+                      <button class="secondary btn-sm" data-action-global="reprint" data-value="${escapeHtml(s.id)}">Cetak</button>
+                      ${!s.void ? `<button class="secondary btn-danger btn-sm" data-action-global="void-transaksi" data-value="${escapeHtml(s.id)}" data-value2="${escapeHtml(s.noStruk)}">Void</button>` : ''}
+                    </div>
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   `;
@@ -62,12 +80,12 @@ window.reprintStruk = async (saleId) => {
     const { getPenjualan } = await import('../services/saleService.js');
     const sale = await getPenjualan(saleId);
     if (!sale) {
-      alert('Transaksi tidak ditemukan');
+      showToast('Transaksi tidak ditemukan', 'error');
       return;
     }
     await cetakStruk(sale);
   } catch (err) {
-    alert('Gagal cetak: ' + err.message);
+    showToast('Gagal cetak: ' + err.message, 'error');
   }
 };
 
@@ -81,7 +99,6 @@ window.voidTransaksi = async (saleId, noStruk) => {
   if (!konfirm) return;
 
   try {
-    // Refund harus sudah dilakukan sebelum void dikonfirmasi.
     const refundSelesai = confirm(
       `Pembayaran ${formatRupiah(sale.totalNetto)} sudah dikembalikan ke pelanggan?\n\n` +
       `Tunai dikembalikan dari laci; refund digital diproses di kanal pembayarannya.`
@@ -89,19 +106,11 @@ window.voidTransaksi = async (saleId, noStruk) => {
     if (!refundSelesai) return;
 
     await voidPenjualan(saleId, alasan, 'selesai');
-    alert(`Transaksi ${noStruk} dibatalkan`);
+    showToast(`Transaksi ${noStruk} dibatalkan`, 'warn');
     showRiwayatPenjualan();
   } catch (err) {
-    alert('Gagal void: ' + err.message);
+    showToast('Gagal void: ' + err.message, 'error');
   }
 };
-
-function formatRupiah(n) {
-  return 'Rp ' + n.toLocaleString('id-ID');
-}
-
-function formatWaktu(ts) {
-  return new Date(ts).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-}
 
 window.showRiwayatPenjualan = showRiwayatPenjualan;

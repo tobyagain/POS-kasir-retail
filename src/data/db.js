@@ -47,6 +47,7 @@ export function openDB() {
         metaTx.add({ key: 'drawerEnabled', value: false });
         metaTx.add({ key: 'printMethod', value: 'browser' });
         metaTx.add({ key: 'resetStrukBulanan', value: true });
+        metaTx.add({ key: 'metodeBayarAktif', value: ['tunai', 'qris'] });
         metaTx.add({ key: 'backupTerakhir', value: 0 });
       }
 
@@ -124,8 +125,8 @@ export async function transaction(storeNames, mode, callback) {
     });
 
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error || new Error('Transaction aborted'));
+    tx.onerror = () => reject(tx._abortError || tx.error);
+    tx.onabort = () => reject(tx._abortError || tx.error || new Error('Transaction aborted'));
 
     try {
       callback(stores, tx);

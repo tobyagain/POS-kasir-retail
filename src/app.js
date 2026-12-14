@@ -1,5 +1,6 @@
-// Bootstrap — init DB, routing, load UI modules
-import { openDB } from './data/db.js';
+// Bootstrap — init DB, routing, theme, sidebar rail, load UI modules
+import { openDB, getByKey, put } from './data/db.js';
+import { getShiftTerbuka } from './services/shiftService.js';
 import { initKasirUI } from './ui/kasir.js';
 import './ui/riwayat-penjualan.js'; // expose window.showRiwayatPenjualan
 import { initProdukUI } from './ui/produk.js';
@@ -10,15 +11,72 @@ import { initKasUI } from './ui/kas.js';
 import { initLaporanUI } from './ui/laporan.js';
 import { initPengaturanUI } from './ui/pengaturan.js';
 import { initKeyboardShortcuts, bindTabNavigation, registerShortcut, focusElement } from './ui/keyboardShortcuts.js';
+import { loadSavedTheme, cycleTheme, getStoreInitials } from './ui/theme.js';
+import { isBackupOverdue, performBackup } from './services/backupService.js';
+import { showToast } from './ui/utils.js';
+
+const TAB_TITLES = {
+  kasir: 'Kasir',
+  produk: 'Produk',
+  'barang-masuk': 'Barang Masuk',
+  stok: 'Stok',
+  shift: 'Shift',
+  kas: 'Kas',
+  laporan: 'Laporan',
+  pengaturan: 'Pengaturan',
+};
+
+function setSidebarExpanded(expanded, { persist = false } = {}) {
+  const sidebar = document.getElementById('sidebar');
+  if (sidebar) sidebar.classList.toggle('expanded', Boolean(expanded));
+  if (!persist) return;
+  try {
+    localStorage.setItem('pos_sidebar_expanded', expanded ? '1' : '0');
+  } catch {
+    // Abaikan jika storage dibatasi
+  }
+  put('meta', { key: 'sidebarExpanded', value: Boolean(expanded) }).catch(() => {});
+}
 
 // Event delegation untuk tombol dinamis. Hindari inline onclick + interpolasi data user.
 function initDynamicActions() {
-  document.addEventListener('click', (e) => {
+  document.addEventListener('click', async (e) => {
     const el = e.target.closest('[data-action-global]');
     if (!el) return;
     const action = el.dataset.actionGlobal;
     const value = el.dataset.value;
     const value2 = el.dataset.value2;
+    if (action === 'goto-shift') document.querySelector('.tab-btn[data-tab="shift"]')?.click();
+    if (action === 'toggle-sidebar') {
+      const sidebar = document.getElementById('sidebar');
+      setSidebarExpanded(!sidebar?.classList.contains('expanded'), { persist: true });
+    }
+    if (action === 'cycle-theme') {
+      const next = await cycleTheme();
+      showToast(`Tema: ${next.name} (${next.mode})`, 'info');
+      if (document.querySelector('.tab-panel[data-panel="pengaturan"]')?.classList.contains('active')) {
+        window.syncThemeCardsUI?.(next.id);
+      }
+    }
+    if (action === 'quick-backup') {
+      if (el.disabled) return;
+      el.disabled = true;
+      try {
+        const res = await performBackup({ label: 'manual' });
+        const msg = res.method === 'folder'
+          ? `Backup tersimpan ke folder "${res.folderName}" (${res.filename})`
+          : `Backup terunduh: ${res.filename}`;
+        showToast(msg, 'success');
+        await refreshTopbar();
+        if (document.querySelector('.tab-panel[data-panel="pengaturan"]')?.classList.contains('active')) {
+          window.initPengaturanUI?.();
+        }
+      } catch (err) {
+        showToast('Gagal backup: ' + err.message, 'error');
+      } finally {
+        el.disabled = false;
+      }
+    }
     if (action === 'back-kasir') window.initKasirUI();
     if (action === 'show-opname') window.showOpnameStok();
     if (action === 'show-form-barang-masuk') window.showFormBarangMasuk();
@@ -41,16 +99,14 @@ function initTabs() {
   const tabs = document.querySelectorAll('.tab-btn');
   const panels = document.querySelectorAll('.tab-panel');
 
-  tabs.forEach(btn => {
+  tabs.forEach((btn) => {
     btn.addEventListener('click', () => {
       const target = btn.dataset.tab;
 
-      // Toggle active tab
-      tabs.forEach(t => t.classList.remove('active'));
+      tabs.forEach((t) => t.classList.remove('active'));
       btn.classList.add('active');
 
-      // Toggle panel
-      panels.forEach(p => {
+      panels.forEach((p) => {
         if (p.dataset.panel === target) {
           p.classList.add('active');
         } else {
@@ -58,7 +114,9 @@ function initTabs() {
         }
       });
 
-      // Load UI per tab (lazy)
+      const titleEl = document.getElementById('context-page-title');
+      if (titleEl) titleEl.textContent = TAB_TITLES[target] || 'Kasir';
+
       if (target === 'kasir') initKasirUI();
       if (target === 'produk') initProdukUI();
       if (target === 'barang-masuk') initBarangMasukUI();
@@ -67,24 +125,118 @@ function initTabs() {
       if (target === 'kas') initKasUI();
       if (target === 'laporan') initLaporanUI();
       if (target === 'pengaturan') initPengaturanUI();
+      refreshTopbar();
     });
   });
 }
 
+function startContextClock() {
+  const update = () => {
+    const el = document.getElementById('context-clock');
+    if (!el) return;
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    el.textContent = `${hh}:${mm}`;
+  };
+  update();
+  setInterval(update, 30000);
+}
+
+export async function refreshTopbar() {
+  try {
+    const [tokoRec, logoRec, backupRec, shiftAktif] = await Promise.all([
+      getByKey('meta', 'toko'),
+      getByKey('meta', 'tokoLogo'),
+      getByKey('meta', 'backupTerakhir'),
+      getShiftTerbuka(),
+    ]);
+    const storeName = tokoRec?.value?.nama || 'POS Retail';
+
+    const storeEl = document.getElementById('topbar-store-name');
+    if (storeEl) storeEl.textContent = storeName;
+    const sideStoreEl = document.getElementById('sidebar-store-name');
+    if (sideStoreEl) sideStoreEl.textContent = storeName;
+
+    const logoSlot = document.getElementById('brand-logo-slot');
+    const logoDataUrl = typeof logoRec?.value === 'string' && logoRec.value.startsWith('data:image/')
+      ? logoRec.value
+      : '';
+    if (logoSlot) {
+      if (logoDataUrl) {
+        logoSlot.innerHTML = '';
+        const img = document.createElement('img');
+        img.src = logoDataUrl;
+        img.alt = storeName;
+        logoSlot.appendChild(img);
+      } else {
+        logoSlot.textContent = getStoreInitials(storeName);
+      }
+    }
+
+    const pill = document.getElementById('topbar-shift-pill');
+    const text = document.getElementById('topbar-shift-text');
+    const dot = document.getElementById('rail-shift-dot');
+    if (pill && text) {
+      if (shiftAktif) {
+        pill.className = 'shift-pill shift-pill--open';
+        text.textContent = `Shift: ${shiftAktif.kasir}`;
+      } else {
+        pill.className = 'shift-pill shift-pill--closed';
+        text.textContent = 'Shift Tutup';
+      }
+    }
+    if (dot) {
+      dot.classList.toggle('is-open', Boolean(shiftAktif));
+    }
+
+    const backupPill = document.getElementById('topbar-backup-pill');
+    if (backupPill) {
+      const lastBackup = Number(backupRec?.value) || 0;
+      if (isBackupOverdue(lastBackup)) {
+        backupPill.style.display = 'inline-flex';
+        backupPill.textContent = lastBackup > 0 ? 'Backup >24j' : 'Belum Backup';
+      } else {
+        backupPill.style.display = 'none';
+      }
+    }
+  } catch (err) {
+    console.warn('refreshTopbar gagal:', err);
+  }
+}
+window.refreshTopbar = refreshTopbar;
+
 // Init app
-(async function() {
+(async function () {
   try {
     await openDB();
     console.log('✓ IndexedDB siap');
+
+    await loadSavedTheme();
+
+    let expanded = false;
+    try {
+      const rec = await getByKey('meta', 'sidebarExpanded');
+      if (rec && typeof rec.value === 'boolean') {
+        expanded = rec.value;
+      } else if (typeof localStorage !== 'undefined') {
+        expanded = localStorage.getItem('pos_sidebar_expanded') === '1';
+      }
+    } catch {
+      expanded = false;
+    }
+    setSidebarExpanded(expanded);
 
     initTabs();
     initDynamicActions();
     initKeyboardShortcuts();
     bindTabNavigation();
+    startContextClock();
+
     // Ctrl+K hanya bermakna di kasir (fokus search produk)
     registerShortcut('ctrl+k', () => { focusElement('#input-search-produk'); }, { tab: 'kasir', allowInInput: true });
 
-    // Load default tab (Kasir untuk Tahap 2)
+    await refreshTopbar();
     initKasirUI();
   } catch (err) {
     console.error('Gagal init app:', err);

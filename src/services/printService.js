@@ -7,27 +7,27 @@ import { openDrawer } from '../print/drawer.js';
 import { printBytes, isBluetoothSupported } from '../print/bluetooth.js';
 
 export async function cetakStruk(sale) {
-  const toko = await getByKey('meta', 'toko');
-  const printerEnabled = await getByKey('meta', 'printerEnabled');
-  const printerWidth = await getByKey('meta', 'printerWidth');
-  const printMethod = await getByKey('meta', 'printMethod');
-  const drawerEnabled = await getByKey('meta', 'drawerEnabled');
+  const toko = (await getByKey('meta', 'toko'))?.value || { nama: 'Toko Saya', alamat: '', telp: '' };
+  const printerEnabled = (await getByKey('meta', 'printerEnabled'))?.value ?? false;
+  const printerWidth = (await getByKey('meta', 'printerWidth'))?.value || '58';
+  const printMethod = (await getByKey('meta', 'printMethod'))?.value || 'browser';
+  const drawerEnabled = (await getByKey('meta', 'drawerEnabled'))?.value ?? false;
 
   // Build dokumen netral
-  const doc = buildReceipt(sale, toko.value);
+  const doc = buildReceipt(sale, toko);
 
-  if (!printerEnabled.value) {
+  if (!printerEnabled) {
     // Printer mati — tampilkan/download HTML
-    previewStruk(doc, printerWidth.value);
+    previewStruk(doc, printerWidth);
     return;
   }
 
-  if (printMethod.value === 'browser') {
+  if (printMethod === 'browser') {
     // Mode browser: window.print()
-    cetakViaBrowser(doc, printerWidth.value);
-  } else if (printMethod.value === 'escpos') {
+    cetakViaBrowser(doc, printerWidth);
+  } else if (printMethod === 'escpos') {
     // Mode ESC/POS: Bluetooth
-    await cetakViaESCPOS(doc, printerWidth.value, drawerEnabled.value);
+    await cetakViaESCPOS(doc, printerWidth, drawerEnabled);
   } else {
     throw new Error('printMethod tidak valid');
   }
@@ -39,8 +39,7 @@ function cetakViaBrowser(doc, width) {
   // Buka popup window (bukan new tab)
   const win = window.open('', 'PrintWindow', 'width=800,height=600,scrollbars=yes');
   if (!win) {
-    alert('⚠️ Popup diblok. Izinkan popup untuk cetak.');
-    return;
+    throw new Error('Popup diblokir browser. Izinkan popup untuk cetak struk.');
   }
 
   win.document.write(html);
@@ -116,6 +115,9 @@ async function cetakViaESCPOS(doc, width, drawerEnabled) {
 function previewStruk(doc, width) {
   const html = renderHTML(doc, width);
   const win = window.open('', '_blank');
+  if (!win) {
+    throw new Error('Popup diblokir browser. Izinkan popup untuk preview struk.');
+  }
   win.document.write(html);
   win.document.close();
   

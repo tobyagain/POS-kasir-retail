@@ -2,17 +2,20 @@
 import { getByKey, getAll, getByIndex, put, deleteByKey, generateId } from '../data/db.js';
 
 // Buat produk baru
-export async function buatProduk({ barcode, nama, kategori, satuan, hargaJual, stokMin }) {
+export async function buatProduk({ barcode, nama, kategori, satuan, hargaJual, stokMin, hpp = 0 }) {
+  const cleanNama = String(nama ?? '').trim();
+  if (!cleanNama) throw new Error('Nama produk wajib diisi');
+
   const now = Date.now();
   const toNumber = value => Number(String(value ?? '').replace(/\D/g, '')) || 0;
   const produk = {
     id: generateId('prd'),
-    barcode: barcode || '',
-    nama,
-    kategori: kategori || '',
-    satuan: satuan || 'pcs',
+    barcode: String(barcode ?? '').trim(),
+    nama: cleanNama,
+    kategori: String(kategori ?? '').trim(),
+    satuan: String(satuan ?? '').trim() || 'pcs',
     hargaJual: toNumber(hargaJual),
-    hpp: 0,               // belum ada barang masuk
+    hpp: toNumber(hpp),   // default 0 (atau HPP patokan saat import saldo awal stok=0)
     stok: 0,              // stok diubah via mutasi, bukan input
     stokMin: toNumber(stokMin),
     aktif: true,
@@ -30,10 +33,14 @@ export async function updateProduk(id, { barcode, nama, kategori, satuan, hargaJ
   if (!produk) throw new Error('Produk tidak ditemukan');
 
   const toNumber = value => Number(String(value ?? '').replace(/\D/g, '')) || 0;
-  if (barcode !== undefined) produk.barcode = barcode || null;
-  if (nama !== undefined) produk.nama = nama;
-  if (kategori !== undefined) produk.kategori = kategori;
-  if (satuan !== undefined) produk.satuan = satuan;
+  if (barcode !== undefined) produk.barcode = String(barcode ?? '').trim();
+  if (nama !== undefined) {
+    const cleanNama = String(nama ?? '').trim();
+    if (!cleanNama) throw new Error('Nama produk wajib diisi');
+    produk.nama = cleanNama;
+  }
+  if (kategori !== undefined) produk.kategori = String(kategori ?? '').trim();
+  if (satuan !== undefined) produk.satuan = String(satuan ?? '').trim() || 'pcs';
   if (hargaJual !== undefined) produk.hargaJual = toNumber(hargaJual);
   if (stokMin !== undefined) produk.stokMin = toNumber(stokMin);
   if (aktif !== undefined) produk.aktif = aktif;
@@ -45,14 +52,17 @@ export async function updateProduk(id, { barcode, nama, kategori, satuan, hargaJ
 
 // Cari produk by barcode — untuk kasir scan
 export async function cariByBarcode(barcode) {
-  const hasil = await getByIndex('products', 'barcode', barcode);
-  return hasil.find(p => p.aktif); // hanya produk aktif
+  const q = String(barcode ?? '').trim();
+  if (!q) return null;
+  const hasil = await getByIndex('products', 'barcode', q);
+  return hasil.find(p => p.aktif) || null; // hanya produk aktif
 }
 
 // Cari produk by nama (substring case-insensitive) — untuk kasir search
 export async function cariByNama(query) {
+  const lower = String(query ?? '').trim().toLowerCase();
+  if (!lower) return [];
   const semua = await getAll('products');
-  const lower = query.toLowerCase();
   return semua.filter(p => p.aktif && p.nama.toLowerCase().includes(lower));
 }
 

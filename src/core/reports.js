@@ -29,6 +29,69 @@ export function omzetPerMetode(sales) {
   return out;
 }
 
+function alokasiItemSale(sale) {
+  const items = Array.isArray(sale.items) ? sale.items : [];
+  const totalBruto = items.reduce((sum, it) => sum + (it.subtotal || 0), 0);
+  const diskonNota = Number(sale.diskonNota || 0);
+  let diskonTeralokasi = 0;
+
+  return items.map((it, index) => {
+    const qty = Number(it.qty || 0);
+    const hargaJual = Number(it.hargaJualSnapshot || 0);
+    const hppUnit = Number(it.hppSnapshot || 0);
+    const diskonItem = Number(it.diskonItem || 0);
+    const subtotal = Number(it.subtotal ?? (qty * hargaJual - diskonItem));
+    const alokDiskonNota = index === items.length - 1
+      ? diskonNota - diskonTeralokasi
+      : totalBruto > 0 ? Math.floor(diskonNota * (subtotal / totalBruto)) : 0;
+    diskonTeralokasi += alokDiskonNota;
+
+    const hpp = hppUnit * qty;
+    const omzet = subtotal - alokDiskonNota;
+    const laba = (hargaJual - hppUnit) * qty - diskonItem - alokDiskonNota;
+
+    return {
+      produkId: it.produkId,
+      nama: it.nama,
+      qty,
+      hpp,
+      omzet,
+      laba,
+      diskon: diskonItem + alokDiskonNota
+    };
+  });
+}
+
+/**
+ * Total HPP (modal barang terjual) berdasarkan hppSnapshot saat transaksi (INV-1).
+ * Exclude void.
+ */
+export function totalHpp(sales) {
+  let total = 0;
+  for (const s of sales) {
+    if (s.void) continue;
+    for (const it of (Array.isArray(s.items) ? s.items : [])) {
+      total += Number(it.hppSnapshot || 0) * Number(it.qty || 0);
+    }
+  }
+  return total;
+}
+
+/**
+ * Total diskon (diskon item + diskon nota). Exclude void.
+ */
+export function totalDiskonPenjualan(sales) {
+  let total = 0;
+  for (const s of sales) {
+    if (s.void) continue;
+    total += Number(s.diskonNota || 0);
+    for (const it of (Array.isArray(s.items) ? s.items : [])) {
+      total += Number(it.diskonItem || 0);
+    }
+  }
+  return total;
+}
+
 /** 
  * Laba kotor = SUM((hargaJualSnapshot - hppSnapshot)*qty - diskonItem) - diskonNota.
  * diskonNota didistribusi proporsional ke setiap item berdasarkan subtotal.
@@ -38,19 +101,9 @@ export function labaKotor(sales) {
   let laba = 0;
   for (const s of sales) {
     if (s.void) continue;
-    
-    const items = Array.isArray(s.items) ? s.items : [];
-    const totalBruto = items.reduce((sum, it) => sum + (it.subtotal || 0), 0);
-    const diskonNota = s.diskonNota || 0;
-    let diskonTeralokasi = 0;
-    items.forEach((it, index) => {
-      const labaItem = (it.hargaJualSnapshot - it.hppSnapshot) * it.qty - (it.diskonItem || 0);
-      const alokDiskonNota = index === items.length - 1
-        ? diskonNota - diskonTeralokasi
-        : totalBruto > 0 ? Math.floor(diskonNota * (it.subtotal / totalBruto)) : 0;
-      diskonTeralokasi += alokDiskonNota;
-      laba += labaItem - alokDiskonNota;
-    });
+    for (const row of alokasiItemSale(s)) {
+      laba += row.laba;
+    }
   }
   return laba;
 }
@@ -86,7 +139,199 @@ export function produkTerlaris(sales, limit = 10) {
       terjual[it.produkId].totalOmzet += it.subtotal || 0;
     }
   }
-    return Object.values(terjual)
+  return Object.values(terjual)
     .sort((a, b) => b.totalQty - a.totalQty)
     .slice(0, limit);
+}
+
+/**
+ * Rincian penjualan & HPP per produk (exclude void).
+ * Diskon nota dialokasikan proporsional sehingga jumlah totalLaba === labaKotor(sales).
+ */
+export function rincianProdukTerjual(sales) {
+  const map = {};
+  for (const s of sales) {
+    if (s.void) continue;
+    for (const row of alokasiItemSale(s)) {
+      const key = row.produkId || row.nama;
+      if (!map[key]) {
+        map[key] = {
+          produkId: row.produkId,
+          nama: row.nama,
+          totalQty: 0,
+          totalOmzet: 0,
+          totalHpp: 0,
+          totalLaba: 0
+        };
+      }
+      map[key].totalQty += row.qty;
+      map[key].totalOmzet += row.omzet;
+      map[key].totalHpp += row.hpp;
+      map[key].totalLaba += row.laba;
+    }
+  }
+  return Object.values(map).sort((a, b) => (b.totalQty - a.totalQty) || (b.totalOmzet - a.totalOmzet));
+}
+
+function defaultLocalDayKey(ts) {
+  const d = new Date(ts);
+  return [
+    d.getFullYear(),
+    String(d.getMonth() + 1).padStart(2, '0'),
+    String(d.getDate()).padStart(2, '0')
+  ].join('-');
+}
+
+/**
+ * Rekap penjualan, HPP, operasional, dan laba bersih per tanggal lokal.
+ */
+export function rekapHarian(sales, cashflow = [], formatDayKey = defaultLocalDayKey) {
+  const days = {};
+  const ensureDay = (tanggal) => {
+    if (!days[tanggal]) {
+      days[tanggal] = {
+        tanggal,
+        totalTransaksi: 0,
+        totalQty: 0,
+        omzet: 0,
+        hpp: 0,
+        labaKotor: 0,
+        biayaOperasional: 0,
+        labaBersih: 0
+      };
+    }
+    return days[tanggal];
+  };
+
+  for (const s of sales) {
+    if (s.void) continue;
+    const day = ensureDay(formatDayKey(s.tanggal));
+    day.totalTransaksi += 1;
+    const allocated = alokasiItemSale(s);
+    const totalBruto = (Array.isArray(s.items) ? s.items : []).reduce((sum, it) => sum + Number(it.subtotal || 0), 0);
+    day.omzet += Number(s.totalNetto ?? Math.max(0, totalBruto - Number(s.diskonNota || 0)));
+    for (const row of allocated) {
+      day.totalQty += row.qty;
+      day.hpp += row.hpp;
+      day.labaKotor += row.laba;
+    }
+  }
+
+  for (const c of cashflow) {
+    if (c.jenis === 'keluar' && c.kategori === 'operasional') {
+      const day = ensureDay(formatDayKey(c.tanggal));
+      day.biayaOperasional += Number(c.nominal || 0);
+    }
+  }
+
+  return Object.values(days)
+    .map(d => ({ ...d, labaBersih: d.labaKotor - d.biayaOperasional }))
+    .sort((a, b) => a.tanggal.localeCompare(b.tanggal));
+}
+
+/**
+ * Rincian per transaksi (exclude void, urut terbaru dulu).
+ */
+export function rincianTransaksi(sales) {
+  const out = [];
+  for (const s of sales) {
+    if (s.void) continue;
+    const allocated = alokasiItemSale(s);
+    const totalQty = allocated.reduce((sum, r) => sum + r.qty, 0);
+    const hpp = allocated.reduce((sum, r) => sum + r.hpp, 0);
+    const laba = allocated.reduce((sum, r) => sum + r.laba, 0);
+    const diskon = Number(s.diskonNota || 0) + (Array.isArray(s.items) ? s.items : []).reduce((sum, it) => sum + Number(it.diskonItem || 0), 0);
+    const totalBruto = (Array.isArray(s.items) ? s.items : []).reduce((sum, it) => sum + Number(it.subtotal || 0), 0);
+    const omzet = Number(s.totalNetto ?? Math.max(0, totalBruto - Number(s.diskonNota || 0)));
+    const metodeList = [...new Set((Array.isArray(s.pembayaran) ? s.pembayaran : []).map(p => p.metode).filter(Boolean))];
+
+    out.push({
+      id: s.id,
+      noStruk: s.noStruk,
+      tanggal: s.tanggal,
+      kasir: s.kasir || '-',
+      totalQty,
+      metode: metodeList.join(', ') || '-',
+      omzet,
+      hpp,
+      labaKotor: laba,
+      diskon
+    });
+  }
+  return out.sort((a, b) => (b.tanggal || 0) - (a.tanggal || 0));
+}
+
+function escapeCSVField(val) {
+  let s = String(val ?? '');
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  if (/[;"\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
+
+/**
+ * Format ringkasan laporan, HPP, rekap harian, & produk terjual menjadi CSV (delimiter ';' Excel Indonesia).
+ */
+export function buildLaporanCSV({
+  dariLabel,
+  sampaiLabel,
+  laporan,
+  produkTerlaris: terlaris = [],
+  rincianProduk = [],
+  rekapHarian: harian = []
+}) {
+  const totalHppVal = laporan.totalHpp ?? Math.max(0, (laporan.omzet || 0) - (laporan.labaKotor || 0));
+  const rows = [
+    ['Laporan POS Retail UMKM'],
+    ['Periode', `${dariLabel} s.d. ${sampaiLabel}`],
+    [],
+    ['Ringkasan', 'Nilai'],
+    ['Total Transaksi', laporan.totalTransaksi],
+  ];
+  if (laporan.totalQty !== undefined) {
+    rows.push(['Total Qty Terjual', laporan.totalQty]);
+  }
+  rows.push(
+    ['Omzet', laporan.omzet],
+    ['Total HPP (Modal)', totalHppVal],
+    ['Laba Kotor', laporan.labaKotor],
+    ['Biaya Operasional', laporan.biayaOperasional],
+    ['Laba Bersih', laporan.labaBersih],
+    [],
+    ['Metode Bayar', 'Omzet']
+  );
+
+  const metodeEntries = Object.entries(laporan.perMetode || {});
+  if (metodeEntries.length === 0) {
+    rows.push(['-', 0]);
+  } else {
+    for (const [metode, total] of metodeEntries) {
+      rows.push([metode, total]);
+    }
+  }
+
+  if (harian.length > 0) {
+    rows.push([], ['Rekap Harian', 'Transaksi', 'Qty', 'Omzet', 'HPP (Modal)', 'Laba Kotor', 'Operasional', 'Laba Bersih']);
+    for (const d of harian) {
+      rows.push([d.tanggal, d.totalTransaksi, d.totalQty, d.omzet, d.hpp, d.labaKotor, d.biayaOperasional, d.labaBersih]);
+    }
+  }
+
+  if (rincianProduk.length > 0) {
+    rows.push([], ['Rincian Produk Terjual', 'Qty Terjual', 'Omzet', 'HPP (Modal)', 'Laba Kotor', 'Margin (%)']);
+    for (const p of rincianProduk) {
+      const margin = p.totalOmzet > 0 ? Math.round((p.totalLaba / p.totalOmzet) * 1000) / 10 : 0;
+      rows.push([p.nama, p.totalQty, p.totalOmzet, p.totalHpp, p.totalLaba, margin]);
+    }
+  } else {
+    rows.push([], ['Produk Terlaris', 'Qty Terjual', 'Omzet']);
+    if (terlaris.length === 0) {
+      rows.push(['-', 0, 0]);
+    } else {
+      for (const p of terlaris) {
+        rows.push([p.nama, p.totalQty, p.totalOmzet]);
+      }
+    }
+  }
+
+  return rows.map(r => r.map(escapeCSVField).join(';')).join('\n');
 }

@@ -23,3 +23,14 @@ export function hitungKembalianTunai(pembayaran, totalNetto) {
     .reduce((s, p) => s + p.jumlah, 0);
   return Math.min(kelebihan, totalTunai);
 }
+
+/**
+ * Hitung nomor urut dokumen berikutnya dari counter meta.
+ * Jika resetBulanan = true, nomor urut kembali ke 1 saat periode YYMM berganti.
+ */
+export function nextCounterSeq(counter, periode, resetBulanan = true) {
+  const prevPeriode = counter?.periode || '';
+  const prevNext = Number.isSafeInteger(counter?.next) && counter.next >= 1 ? counter.next : 1;
+  const seq = resetBulanan && prevPeriode !== periode ? 1 : prevNext;
+  return { periode, seq, next: seq + 1 };
+}

@@ -1,4 +1,5 @@
 import { getByKey, transaction, generateId, formatNomorDokumen, getPeriode } from '../data/db.js';
+import { nextCounterSeq } from '../core/checkout.js';
 
 function money(value, name) {
   const n = Number(value);
@@ -38,18 +39,27 @@ export async function simpanPenjualan({ shiftId, items, diskonNota = 0, pembayar
   await transaction(['sales', 'products', 'stockMoves', 'meta', 'shifts'], 'readwrite', (stores, tx) => {
     const shiftReq = stores.shifts.get(shiftId);
     shiftReq.onsuccess = () => {
-      if (!shiftReq.result || shiftReq.result.status !== 'open') { tx.abort(); return; }
+      if (!shiftReq.result || shiftReq.result.status !== 'open') {
+        tx._abortError = new Error('Shift tidak terbuka atau sudah ditutup');
+        tx.abort();
+        return;
+      }
       const counterReq = stores.meta.get('counterStruk');
       counterReq.onsuccess = () => {
-        const counter = counterReq.result?.value || { periode: '', next: 1 };
-        const seq = counter.periode === periode ? counter.next : 1;
-        const noStruk = formatNomorDokumen('TRX', periode, seq);
-        stores.meta.put({ key: 'counterStruk', value: { periode, next: seq + 1 } });
-        savedSale = { id: generateId('sal'), noStruk, shiftId, tanggal: now, items, diskonNota,
-          totalBruto, totalNetto, pembayaran, dibayar, kembalian: dibayar - totalNetto,
-          void: false, voidAlasan: null, kasir };
-        stores.sales.put(savedSale);
-        processStock(stores, tx, items, savedSale, now, false);
+        const resetReq = stores.meta.get('resetStrukBulanan');
+        resetReq.onsuccess = () => {
+          const counter = counterReq.result?.value || { periode: '', next: 1 };
+          const resetBulanan = resetReq.result?.value ?? true;
+          const { seq, next } = nextCounterSeq(counter, periode, resetBulanan);
+          const noStruk = formatNomorDokumen('TRX', periode, seq);
+          stores.meta.put({ key: 'counterStruk', value: { periode, next } });
+          savedSale = { id: generateId('sal'), noStruk, shiftId, tanggal: now, items, diskonNota,
+            totalBruto, totalNetto, pembayaran, dibayar, kembalian: dibayar - totalNetto,
+            void: false, voidAlasan: null, kasir };
+          stores.sales.put(savedSale);
+          processStock(stores, tx, items, savedSale, now, false);
+        };
+        resetReq.onerror = () => tx.abort();
       };
       counterReq.onerror = () => tx.abort();
     };
@@ -66,7 +76,11 @@ function processStock(stores, tx, items, sale, now, restore) {
     const req = stores.products.get(item.produkId);
     req.onsuccess = () => {
       const produk = req.result;
-      if (!produk) { tx.abort(); return; }
+      if (!produk) {
+        tx._abortError = new Error(`Produk tidak ditemukan: ${item.nama || item.produkId}`);
+        tx.abort();
+        return;
+      }
       const qty = restore ? item.qty : -item.qty;
       produk.stok += qty;
       produk.diubah = now;
@@ -89,26 +103,39 @@ export async function voidPenjualan(saleId, alasan, refundStatus = 'pending') {
   if (!sale) throw new Error('Penjualan tidak ditemukan');
   if (sale.void) throw new Error('Sudah void');
   const now = Date.now();
-  await transaction(['sales', 'products', 'stockMoves'], 'readwrite', (stores, tx) => {
+  await transaction(['sales', 'products', 'stockMoves', 'shifts'], 'readwrite', (stores, tx) => {
     const req = stores.sales.get(saleId);
     req.onsuccess = () => {
       const current = req.result;
-      if (!current || current.void) { tx.abort(); return; }
-      current.void = true;
-      current.voidAlasan = alasan || 'Dibatalkan';
-      const tunaiDibayar = (current.pembayaran || [])
-        .filter(p => p.metode === 'tunai')
-        .reduce((sum, p) => sum + p.jumlah, 0);
-      current.refund = {
-        pembayaran: (current.pembayaran || []).map(p => ({ ...p })),
-        tunai: Math.max(0, tunaiDibayar - (current.kembalian || 0)),
-        total: current.totalNetto,
-        status: refundStatus,
-        dilakukanPada: refundStatus === 'selesai' ? now : null,
-        catatan: ''
+      if (!current || current.void) {
+        tx._abortError = new Error('Penjualan tidak ditemukan atau sudah void');
+        tx.abort();
+        return;
+      }
+      const shiftReq = stores.shifts.get(current.shiftId);
+      shiftReq.onsuccess = () => {
+        if (!shiftReq.result || shiftReq.result.status !== 'open') {
+          tx._abortError = new Error('Tidak bisa void transaksi karena shift sudah ditutup');
+          tx.abort();
+          return;
+        }
+        current.void = true;
+        current.voidAlasan = String(alasan || '').trim() || 'Dibatalkan';
+        const tunaiDibayar = (current.pembayaran || [])
+          .filter(p => p.metode === 'tunai')
+          .reduce((sum, p) => sum + p.jumlah, 0);
+        current.refund = {
+          pembayaran: (current.pembayaran || []).map(p => ({ ...p })),
+          tunai: Math.max(0, tunaiDibayar - (current.kembalian || 0)),
+          total: current.totalNetto,
+          status: refundStatus,
+          dilakukanPada: refundStatus === 'selesai' ? now : null,
+          catatan: ''
+        };
+        stores.sales.put(current);
+        processStock(stores, tx, current.items || [], current, now, true);
       };
-      stores.sales.put(current);
-      processStock(stores, tx, current.items || [], current, now, true);
+      shiftReq.onerror = () => tx.abort();
     };
     req.onerror = () => tx.abort();
   });

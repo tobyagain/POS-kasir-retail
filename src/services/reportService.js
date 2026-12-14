@@ -1,6 +1,16 @@
 // reportService — orkestrasi laporan (ambil data, panggil core)
-import { openDB } from '../data/db.js';
-import { labaKotor, labaBersih, produkTerlaris, omzetPerMetode } from '../core/reports.js';
+import { openDB, getByKey, put } from '../data/db.js';
+import {
+  labaKotor,
+  labaBersih,
+  produkTerlaris,
+  omzetPerMetode,
+  totalHpp,
+  totalDiskonPenjualan,
+  rincianProdukTerjual,
+  rekapHarian,
+  rincianTransaksi
+} from '../core/reports.js';
 
 // Laporan omzet & profit (rentang tanggal)
 export async function laporanOmzetProfit(dariTanggal, sampaiTanggal) {
@@ -13,23 +23,35 @@ export async function laporanOmzetProfit(dariTanggal, sampaiTanggal) {
   // Hitung
   const labaKotorValue = labaKotor(sales);
   const labaBersihValue = labaBersih(sales, cashflows);
+  const totalHppValue = totalHpp(sales);
+  const totalDiskonValue = totalDiskonPenjualan(sales);
 
   // Omzet per metode, dialokasi ke total netto agar kembalian tidak ikut omzet.
   const perMetode = omzetPerMetode(sales);
 
   const totalOmzet = sales.reduce((sum, s) => sum + Number(s.totalNetto || 0), 0);
+  const totalQty = sales.reduce((sum, s) =>
+    sum + (Array.isArray(s.items) ? s.items : []).reduce((q, it) => q + Number(it.qty || 0), 0), 0);
+  const pengeluaranOperasional = cashflows
+    .filter(c => c.jenis === 'keluar' && c.kategori === 'operasional')
+    .sort((a, b) => (b.tanggal || 0) - (a.tanggal || 0));
 
   return {
     periode: { dari: dariTanggal, sampai: sampaiTanggal },
     totalTransaksi: sales.length,
+    totalQty,
     totalOmzet,
     omzet: totalOmzet,
-    biayaOperasional: cashflows
-      .filter(c => c.jenis === 'keluar' && c.kategori === 'operasional')
-      .reduce((sum, c) => sum + c.nominal, 0),
+    totalHpp: totalHppValue,
+    totalDiskon: totalDiskonValue,
+    biayaOperasional: pengeluaranOperasional.reduce((sum, c) => sum + c.nominal, 0),
+    pengeluaranOperasional,
     perMetode,
     labaKotor: labaKotorValue,
-    labaBersih: labaBersihValue
+    labaBersih: labaBersihValue,
+    rincianProduk: rincianProdukTerjual(sales),
+    rekapHarian: rekapHarian(sales, cashflows),
+    rincianTransaksi: rincianTransaksi(sales)
   };
 }
 
@@ -85,10 +107,14 @@ export async function exportDatabase() {
   for (const storeName of stores) {
     const tx = db.transaction(storeName, 'readonly');
     const req = tx.objectStore(storeName).getAll();
-    data[storeName] = await new Promise((resolve, reject) => {
+    const rows = await new Promise((resolve, reject) => {
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
     });
+    // Jangan ikutkan FileSystemDirectoryHandle (non-serializable) ke JSON backup
+    data[storeName] = storeName === 'meta'
+      ? rows.filter(r => r && r.key !== 'backupDirHandle')
+      : rows;
   }
 
   return {
@@ -99,11 +125,24 @@ export async function exportDatabase() {
 }
 
 // Import database (restore backup) — WARNING: overwrite semua data
+const ALLOWED_STORES = ['products', 'purchases', 'sales', 'shifts', 'cashflow', 'stockMoves', 'meta'];
+
 export async function importDatabase(backup) {
-  if (backup.version !== 1) throw new Error('Versi backup tidak didukung');
+  if (!backup || backup.version !== 1) throw new Error('Versi backup tidak didukung');
+  if (!backup.data || typeof backup.data !== 'object') throw new Error('Format data backup tidak valid');
 
   const db = await openDB();
-  const stores = Object.keys(backup.data);
+  const stores = Object.keys(backup.data).filter(name => ALLOWED_STORES.includes(name));
+  if (stores.length === 0) throw new Error('Backup tidak berisi store POS yang valid');
+
+  for (const storeName of stores) {
+    if (!Array.isArray(backup.data[storeName])) {
+      throw new Error(`Format store "${storeName}" tidak valid`);
+    }
+  }
+
+  // Pertahankan handle folder backup lokal di PC agar tidak hilang saat restore
+  const existingFolderHandle = (await getByKey('meta', 'backupDirHandle'))?.value || null;
 
   for (const storeName of stores) {
     const tx = db.transaction(storeName, 'readwrite');
@@ -118,6 +157,7 @@ export async function importDatabase(backup) {
 
     // Insert data
     for (const record of backup.data[storeName]) {
+      if (storeName === 'meta' && record?.key === 'backupDirHandle') continue;
       await new Promise((resolve, reject) => {
         const req = store.put(record);
         req.onsuccess = () => resolve();
@@ -126,7 +166,8 @@ export async function importDatabase(backup) {
     }
   }
 
-  // Update backupTerakhir
-  const { put } = await import('../data/db.js');
+  if (existingFolderHandle && typeof existingFolderHandle.getFileHandle === 'function') {
+    await put('meta', { key: 'backupDirHandle', value: existingFolderHandle });
+  }
   await put('meta', { key: 'backupTerakhir', value: Date.now() });
 }

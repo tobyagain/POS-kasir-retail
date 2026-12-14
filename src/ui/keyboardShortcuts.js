@@ -85,7 +85,8 @@ export function focusElement(selOrEl, { select = true } = {}) {
 export function bindTabNavigation() {
   const tabs = Array.from(document.querySelectorAll('.tab-btn'));
   tabs.forEach((btn, i) => {
-    registerShortcut(`alt+${i + 1}`, () => {
+    const slot = btn.dataset.shortcut || String(i + 1);
+    registerShortcut(`alt+${slot}`, () => {
       btn.click();
       return true;
     }, { allowInInput: true });
