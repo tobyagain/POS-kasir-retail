@@ -131,3 +131,29 @@ export async function pickDesktopBackupFolder() {
   }
   return null;
 }
+
+/**
+ * Ambil versi aplikasi desktop (.exe). Mengembalikan '' jika di browser/PWA.
+ */
+export async function getDesktopAppVersion() {
+  if (!isDesktopApp()) return '';
+  const result = await invokeTauri('get_app_version');
+  return typeof result === 'string' ? result : '';
+}
+
+/**
+ * Cek update terbaru dari GitHub Releases (Tauri v2 updater).
+ * Mengembalikan object UpdateInfo jika ada update, atau null jika sudah terbaru / bukan desktop app.
+ */
+export async function checkDesktopUpdate() {
+  if (!isDesktopApp()) return null;
+  const result = await invokeTauri('check_for_update');
+  return result && typeof result === 'object' ? result : null;
+}
+
+/**
+ * Unduh, verifikasi tanda tangan, pasang update, lalu restart otomatis aplikasi desktop.
+ */
+export async function installDesktopUpdate() {
+  return invokeTauri('install_update');
+}

@@ -14,7 +14,24 @@ import { initPengaturanUI } from './ui/pengaturan.js';
 import { initKeyboardShortcuts, bindTabNavigation, registerShortcut, focusElement } from './ui/keyboardShortcuts.js';
 import { loadSavedTheme, cycleTheme, getStoreInitials } from './ui/theme.js';
 import { isBackupOverdue, performBackup } from './services/backupService.js';
+import { isDesktopApp, checkDesktopUpdate, installDesktopUpdate } from './services/desktopBridge.js';
 import { showToast } from './ui/utils.js';
+
+let pendingDesktopUpdate = null;
+
+function showDesktopUpdatePill(info) {
+  pendingDesktopUpdate = info || null;
+  const btn = document.getElementById('btn-desktop-update');
+  if (!btn) return;
+  if (info?.version) {
+    btn.style.display = 'inline-flex';
+    btn.disabled = false;
+    btn.textContent = `Update v${info.version}`;
+  } else {
+    btn.style.display = 'none';
+  }
+}
+window.setDesktopUpdateAvailable = showDesktopUpdatePill;
 
 const TAB_TITLES = {
   kasir: 'Kasir',
@@ -82,6 +99,24 @@ function initDynamicActions() {
       showToast(`Tema: ${next.name} (${next.mode})`, 'info');
       if (document.querySelector('.tab-panel[data-panel="pengaturan"]')?.classList.contains('active')) {
         window.syncThemeCardsUI?.(next.id);
+      }
+    }
+    if (action === 'install-desktop-update') {
+      if (!pendingDesktopUpdate?.version || el.disabled) return;
+      const ok = confirm(
+        `Update POS Retail UMKM ke v${pendingDesktopUpdate.version}?\n\n` +
+        'Aplikasi akan mengunduh pembaruan (~2 MB) dan restart otomatis. Data transaksi & pelanggan tetap aman.'
+      );
+      if (!ok) return;
+      el.disabled = true;
+      const prevText = el.textContent;
+      el.textContent = 'Mengunduh…';
+      try {
+        await installDesktopUpdate();
+      } catch (err) {
+        el.disabled = false;
+        el.textContent = prevText;
+        showToast('Gagal update aplikasi: ' + err.message, 'error');
       }
     }
     if (action === 'quick-backup') {
@@ -273,6 +308,20 @@ window.refreshTopbar = refreshTopbar;
 
     await refreshTopbar();
     initKasirUI();
+
+    if (isDesktopApp()) {
+      setTimeout(async () => {
+        try {
+          const info = await checkDesktopUpdate();
+          if (info?.version) {
+            showDesktopUpdatePill(info);
+            showToast(`Update aplikasi v${info.version} tersedia — klik tombol Update di pojok kanan atas`, 'info');
+          }
+        } catch {
+          // Senyap bila offline atau endpoint belum ada rilis bertanda tangan
+        }
+      }, 3000);
+    }
   } catch (err) {
     console.error('Gagal init app:', err);
     alert('Gagal membuka database. Cek console.');

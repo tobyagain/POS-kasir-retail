@@ -11,7 +11,10 @@ import {
   listWindowsPrinters,
   getDefaultDesktopBackupDir,
   pickDesktopBackupFolder,
+  getDesktopAppVersion,
+  checkDesktopUpdate,
 } from '../src/services/desktopBridge.js';
+import { buildUpdaterManifest } from '../scripts/generate-updater-manifest.mjs';
 import { renderESCPOS } from '../src/print/renderESCPOS.js';
 import { openDrawer } from '../src/print/drawer.js';
 
@@ -35,6 +38,11 @@ describe('desktopBridge (non-Tauri / browser / Node fallback)', () => {
 
   it('pickDesktopBackupFolder() returns null outside desktop app', async () => {
     assert.equal(await pickDesktopBackupFolder(), null);
+  });
+
+  it('getDesktopAppVersion() returns empty string and checkDesktopUpdate() returns null outside desktop app', async () => {
+    assert.equal(await getDesktopAppVersion(), '');
+    assert.equal(await checkDesktopUpdate(), null);
   });
 
   it('concatEscposBytes merges receipt bytes and openDrawer command accurately', () => {
@@ -69,6 +77,7 @@ describe('Tauri v2 configuration & icons integrity', () => {
 
     assert.equal(conf.$schema, 'https://schema.tauri.app/config/2');
     assert.equal(conf.productName, 'POS Retail UMKM');
+    assert.equal(conf.version, '1.0.1');
     assert.equal(conf.identifier, 'id.umkm.posretail');
     assert.equal(conf.build.beforeBuildCommand, 'node scripts/prepare-tauri-dist.mjs');
     assert.equal(conf.build.frontendDist, '../dist-tauri');
@@ -76,6 +85,11 @@ describe('Tauri v2 configuration & icons integrity', () => {
     assert.equal(conf.app.security.csp, null);
     assert.equal(conf.bundle.active, true);
     assert.deepEqual(conf.bundle.targets, ['nsis']);
+    assert.ok(conf.plugins?.updater?.pubkey && conf.plugins.updater.pubkey.length > 20, 'Updater pubkey must be configured');
+    assert.ok(
+      conf.plugins.updater.endpoints?.some((u) => u.includes('tobyagain/POS-kasir-retail/releases/latest/download/latest.json')),
+      'Updater endpoint must point to GitHub Releases latest.json'
+    );
 
     for (const relIcon of conf.bundle.icon) {
       const iconPath = path.join(ROOT_DIR, 'src-tauri', relIcon);
@@ -91,6 +105,26 @@ describe('Tauri v2 configuration & icons integrity', () => {
     assert.deepEqual(cap.windows, ['main']);
     assert.ok(cap.permissions.includes('core:default'));
     assert.ok(cap.permissions.includes('dialog:default'));
+    assert.ok(cap.permissions.includes('updater:default'));
+  });
+
+  it('buildUpdaterManifest generates valid Tauri v2 latest.json structure', () => {
+    const manifest = buildUpdaterManifest({
+      version: 'v1.0.1',
+      tag: 'v1.0.1',
+      repo: 'tobyagain/POS-kasir-retail',
+      filename: 'POS Retail UMKM_1.0.1_x64-setup.exe',
+      signature: 'dW50cnVzdGVkLXNpZw==\n',
+      pubDate: '2026-12-23T06:00:00Z',
+    });
+
+    assert.equal(manifest.version, '1.0.1');
+    assert.equal(manifest.pub_date, '2026-12-23T06:00:00Z');
+    assert.equal(manifest.platforms['windows-x86_64'].signature, 'dW50cnVzdGVkLXNpZw==');
+    assert.equal(
+      manifest.platforms['windows-x86_64'].url,
+      'https://github.com/tobyagain/POS-kasir-retail/releases/download/v1.0.1/POS%20Retail%20UMKM_1.0.1_x64-setup.exe'
+    );
   });
 
   it('icon.ico has valid ICO header (00 00 01 00) and PNG icons have valid PNG signature', () => {

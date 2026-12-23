@@ -2,6 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_updater::UpdaterExt;
 
 const AUTO_BACKUP_PREFIX: &str = "pos-autobackup-";
 
@@ -354,10 +355,73 @@ fn get_default_backup_dir(app: tauri::AppHandle) -> Result<String, String> {
     Ok(dir.to_string_lossy().into_owned())
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateInfo {
+    current_version: String,
+    version: String,
+    notes: String,
+    pub_date: Option<String>,
+}
+
+/// Kembalikan versi aplikasi desktop yang sedang terpasang.
+#[tauri::command]
+fn get_app_version(app: tauri::AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+/// Cek apakah ada rilis terbaru di GitHub Releases (Tauri v2 official updater).
+#[tauri::command]
+async fn check_for_update(app: tauri::AppHandle) -> Result<Option<UpdateInfo>, String> {
+    let updater = app
+        .updater()
+        .map_err(|e| format!("Updater tidak siap: {e}"))?;
+    let found = updater
+        .check()
+        .await
+        .map_err(|e| format!("Gagal mengecek update: {e}"))?;
+
+    if let Some(update) = found {
+        Ok(Some(UpdateInfo {
+            current_version: app.package_info().version.to_string(),
+            version: update.version,
+            notes: update.body.unwrap_or_default(),
+            pub_date: update.date.map(|d| d.to_string()),
+        }))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Unduh, verifikasi tanda tangan, pasang update, lalu restart otomatis.
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
+    let updater = app
+        .updater()
+        .map_err(|e| format!("Updater tidak siap: {e}"))?;
+    let found = updater
+        .check()
+        .await
+        .map_err(|e| format!("Gagal mengecek update: {e}"))?;
+
+    if let Some(update) = found {
+        update
+            .download_and_install(|_, _| {}, || {})
+            .await
+            .map_err(|e| format!("Gagal mengunduh/memasang update: {e}"))?;
+        app.restart();
+        #[allow(unreachable_code)]
+        Ok(())
+    } else {
+        Err("Aplikasi sudah versi terbaru.".to_string())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let mut builder = WebviewWindowBuilder::new(
                 app,
@@ -381,6 +445,9 @@ pub fn run() {
             print_raw_escpos,
             write_backup_file,
             get_default_backup_dir,
+            get_app_version,
+            check_for_update,
+            install_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

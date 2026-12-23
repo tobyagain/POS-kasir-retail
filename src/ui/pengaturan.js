@@ -11,6 +11,9 @@ import {
   writeDesktopBackup,
   getDefaultDesktopBackupDir,
   pickDesktopBackupFolder,
+  getDesktopAppVersion,
+  checkDesktopUpdate,
+  installDesktopUpdate,
 } from '../services/desktopBridge.js';
 import { exportDatabase, importDatabase } from '../services/reportService.js';
 import { autoArchiveOldData, restoreArchive } from '../services/archiveService.js';
@@ -204,6 +207,57 @@ function bindPengaturanDelegation() {
       if (label) label.textContent = 'Belum dipilih (otomatis unduh ke folder Downloads)';
       target.disabled = true;
       showToast('Folder backup dilepas', 'info');
+    }
+    if (action === 'check-desktop-update') {
+      const statusEl = document.getElementById('desktop-update-status');
+      target.disabled = true;
+      if (statusEl) {
+        statusEl.style.display = 'block';
+        statusEl.className = 'notice-info';
+        statusEl.textContent = 'Mengecek pembaruan di GitHub Releases…';
+      }
+      try {
+        const info = await checkDesktopUpdate();
+        if (info?.version) {
+          window.setDesktopUpdateAvailable?.(info);
+          if (statusEl) {
+            statusEl.className = 'notice-success';
+            statusEl.innerHTML = `Update <strong>v${escapeHtml(info.version)}</strong> tersedia (sekarang v${escapeHtml(info.currentVersion || '-')}). ` +
+              `<button type="button" class="primary btn-sm" style="margin-left:8px;" data-action-pengaturan="install-desktop-update-now" data-value="${escapeHtml(info.version)}">Update &amp; Restart</button>`;
+          }
+          showToast(`Update v${info.version} tersedia`, 'info');
+        } else {
+          if (statusEl) {
+            statusEl.className = 'notice-success';
+            statusEl.textContent = 'Aplikasi sudah versi terbaru.';
+          }
+          showToast('Aplikasi sudah versi terbaru', 'success');
+        }
+      } catch {
+        if (statusEl) {
+          statusEl.className = 'notice-warn';
+          statusEl.textContent = 'Tidak dapat mengecek update — pastikan PC terhubung internet.';
+        }
+      } finally {
+        target.disabled = false;
+      }
+    }
+    if (action === 'install-desktop-update-now') {
+      const ver = value || 'terbaru';
+      const ok = confirm(
+        `Update POS Retail UMKM ke v${ver}?\n\n` +
+        'Aplikasi akan mengunduh pembaruan (~2 MB) dan restart otomatis. Data transaksi & pelanggan tetap aman.'
+      );
+      if (!ok) return;
+      target.disabled = true;
+      target.textContent = 'Mengunduh…';
+      try {
+        await installDesktopUpdate();
+      } catch (err) {
+        target.disabled = false;
+        target.textContent = 'Update & Restart';
+        showToast('Gagal memasang update: ' + err.message, 'error');
+      }
     }
     if (action === 'archive-old') window.archiveOldData();
     if (action === 'restore-archive') window.restoreArchiveFile();
@@ -410,6 +464,7 @@ async function renderPengaturan() {
   })();
   const backupStatus = await getBackupStatus();
   let desktopBackupDir = '';
+  let desktopAppVersion = '';
   if (desktopMode) {
     desktopBackupDir = (await getByKey('meta', 'desktopBackupDir'))?.value || '';
     if (!desktopBackupDir) {
@@ -417,6 +472,9 @@ async function renderPengaturan() {
         desktopBackupDir = await getDefaultDesktopBackupDir();
       } catch (_) {}
     }
+    try {
+      desktopAppVersion = await getDesktopAppVersion();
+    } catch (_) {}
   }
 
   const container = document.querySelector('[data-panel="pengaturan"]');
@@ -620,6 +678,21 @@ async function renderPengaturan() {
 
                   <button type="submit" class="primary mt-2" style="width:100%;">Simpan Pengaturan</button>
                 </form>
+
+                ${desktopMode ? `
+                <div style="margin-top:1rem; padding-top:0.85rem; border-top:1px solid var(--border);">
+                  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                    <div>
+                      <div style="font-weight:700; font-size:13px; color:var(--text);">Pembaruan Aplikasi Desktop (.exe)</div>
+                      <div style="font-size:12px; color:var(--text-soft); margin-top:2px;">
+                        Versi terpasang: <strong class="num">v${escapeHtml(desktopAppVersion || '1.0.1')}</strong>
+                      </div>
+                    </div>
+                    <button type="button" class="secondary btn-sm" data-action-pengaturan="check-desktop-update">Cek Update Sekarang</button>
+                  </div>
+                  <div id="desktop-update-status" style="display:none; margin-top:8px; padding:8px 10px; border-radius:6px; font-size:12px; font-weight:600;"></div>
+                </div>
+                ` : ''}
               </div>
             </div>
           </div>

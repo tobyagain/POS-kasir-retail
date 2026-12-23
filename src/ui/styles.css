@@ -614,6 +614,22 @@ th.text-right {
   cursor: wait;
 }
 
+.context-pill--ok {
+  background: var(--ok-soft);
+  border: 1px solid var(--ok-border);
+  color: var(--ok-text);
+  font-weight: 700;
+  cursor: pointer;
+  transition: filter 0.14s;
+}
+.context-pill--ok:hover:not(:disabled) {
+  filter: brightness(0.95);
+}
+.context-pill--ok:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
 .shift-pill {
   display: inline-flex;
   align-items: center;
