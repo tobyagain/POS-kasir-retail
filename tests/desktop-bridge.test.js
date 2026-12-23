@@ -123,7 +123,7 @@ describe('Tauri v2 configuration & icons integrity', () => {
     assert.equal(manifest.platforms['windows-x86_64'].signature, 'dW50cnVzdGVkLXNpZw==');
     assert.equal(
       manifest.platforms['windows-x86_64'].url,
-      'https://github.com/tobyagain/POS-kasir-retail/releases/download/v1.0.1/POS%20Retail%20UMKM_1.0.1_x64-setup.exe'
+      'https://github.com/tobyagain/POS-kasir-retail/releases/download/v1.0.1/POS.Retail.UMKM_1.0.1_x64-setup.exe'
     );
   });
 

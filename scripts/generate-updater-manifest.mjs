@@ -21,6 +21,8 @@ export function buildUpdaterManifest({ version, tag, repo, filename, signature, 
   if (!cleanFile) throw new Error('filename installer wajib diisi.');
   if (!cleanSig) throw new Error('signature updater (.sig) wajib diisi.');
 
+  const releaseAssetName = cleanFile.replace(/\s+/g, '.');
+
   return {
     version: cleanVersion,
     notes: notes ? String(notes) : `POS Retail UMKM v${cleanVersion}`,
@@ -28,7 +30,7 @@ export function buildUpdaterManifest({ version, tag, repo, filename, signature, 
     platforms: {
       'windows-x86_64': {
         signature: cleanSig,
-        url: `https://github.com/${cleanRepo}/releases/download/${encodeURIComponent(cleanTag)}/${encodeURIComponent(cleanFile)}`,
+        url: `https://github.com/${cleanRepo}/releases/download/${encodeURIComponent(cleanTag)}/${encodeURIComponent(releaseAssetName)}`,
       },
     },
   };
