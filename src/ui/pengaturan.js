@@ -685,7 +685,7 @@ async function renderPengaturan() {
                     <div>
                       <div style="font-weight:700; font-size:13px; color:var(--text);">Pembaruan Aplikasi Desktop (.exe)</div>
                       <div style="font-size:12px; color:var(--text-soft); margin-top:2px;">
-                        Versi terpasang: <strong class="num">v${escapeHtml(desktopAppVersion || '1.0.3')}</strong>
+                        Versi terpasang: <strong class="num">v${escapeHtml(desktopAppVersion || '1.0.4')}</strong>
                       </div>
                     </div>
                     <button type="button" class="secondary btn-sm" data-action-pengaturan="check-desktop-update">Cek Update Sekarang</button>

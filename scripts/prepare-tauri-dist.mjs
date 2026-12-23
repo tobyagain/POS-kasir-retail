@@ -28,6 +28,10 @@ function copyDirFiltered(srcDir, destDir) {
     if (entry.name.startsWith('.') || entry.name.endsWith('.tmp') || entry.name.endsWith('.bak')) {
       continue;
     }
+    // Abaikan dokumentasi Markdown (mis. src/core/README.md)
+    if (entry.name.toLowerCase().endsWith('.md')) {
+      continue;
+    }
     const srcPath = path.join(srcDir, entry.name);
     const destPath = path.join(destDir, entry.name);
     if (entry.isDirectory()) {

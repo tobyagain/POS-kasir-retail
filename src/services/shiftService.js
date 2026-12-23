@@ -1,6 +1,7 @@
 // shiftService — buka/tutup shift, hitung kas sistem (INV-4)
 import { getByKey, getByIndex, put, generateId } from '../data/db.js';
 import { hitungKasSistem, hitungSelisih, ringkasanPerMetode } from '../core/shift.js';
+import { omzetBarang, totalOngkir } from '../core/reports.js';
 
 // Buka shift baru
 export async function bukaShift({ kasir, modalAwal }) {
@@ -84,6 +85,8 @@ export async function tutupShift(shiftId, kasFisik) {
   shift.ringkasan = {
     totalTransaksi: sales.length,
     omzet: sales.reduce((sum, s) => sum + s.totalNetto, 0),
+    omzetBarang: omzetBarang(sales),
+    totalOngkir: totalOngkir(sales),
     perMetode: metodeCounts
   };
 

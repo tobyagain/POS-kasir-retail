@@ -1,5 +1,5 @@
 // Service Worker — cache offline
-const CACHE_NAME = 'pos-retail-v20261223-13';
+const CACHE_NAME = 'pos-retail-v20261223-14';
 
 // Detect base path (GitHub Pages = /repo-name/, localhost = /)
 const BASE = self.location.pathname.replace(/\/sw\.js$/, '/');

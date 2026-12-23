@@ -29,7 +29,8 @@ export async function simpanPenjualan({
   tipeOrder = 'walkin',
   delivery = null,
   pembayaran,
-  kasir
+  kasir,
+  pendingOrderId = null
 }) {
   if (!shiftId) throw new Error('shiftId wajib (INV-5)');
   items = itemsValid(items);
@@ -65,8 +66,13 @@ export async function simpanPenjualan({
   const now = Date.now();
   const periode = getPeriode(now);
   let savedSale;
+  let updatedOrder = null;
+  const storeNames = ['sales', 'products', 'stockMoves', 'meta', 'shifts'];
+  if (pendingOrderId) storeNames.push('deliveryOrders');
 
-  await transaction(['sales', 'products', 'stockMoves', 'meta', 'shifts'], 'readwrite', (stores, tx) => {
+  await transaction(storeNames, 'readwrite', (stores, tx) => {
+    const orderReq = pendingOrderId ? stores.deliveryOrders.get(pendingOrderId) : null;
+    const startShiftCheck = (currentOrder) => {
     const shiftReq = stores.shifts.get(shiftId);
     shiftReq.onsuccess = () => {
       if (!shiftReq.result || shiftReq.result.status !== 'open') {
@@ -91,14 +97,58 @@ export async function simpanPenjualan({
           };
           stores.sales.put(savedSale);
           processStock(stores, tx, items, savedSale, now, false);
+          if (currentOrder) {
+            updatedOrder = {
+              ...currentOrder,
+              statusBayar: 'lunas',
+              statusKirim: 'diproses',
+              saleId: savedSale.id,
+              dilunasiPada: now
+            };
+            stores.deliveryOrders.put(updatedOrder);
+          }
         };
         resetReq.onerror = () => tx.abort();
       };
       counterReq.onerror = () => tx.abort();
     };
     shiftReq.onerror = () => tx.abort();
+    };
+    if (!orderReq) {
+      startShiftCheck(null);
+      return;
+    }
+    orderReq.onsuccess = () => {
+      const currentOrder = orderReq.result;
+      if (!currentOrder) {
+        tx._abortError = new Error('Order delivery tidak ditemukan');
+        tx.abort();
+        return;
+      }
+      if (currentOrder.batal) {
+        tx._abortError = new Error('Order delivery sudah dibatalkan');
+        tx.abort();
+        return;
+      }
+      if (currentOrder.statusBayar !== 'belum_bayar') {
+        tx._abortError = new Error('Order delivery sudah lunas');
+        tx.abort();
+        return;
+      }
+      startShiftCheck(currentOrder);
+    };
+    orderReq.onerror = () => tx.abort();
   });
+  if (pendingOrderId) {
+    Object.defineProperty(savedSale, '_updatedOrder', { value: updatedOrder, enumerable: false });
+  }
   return savedSale;
+}
+
+/** Pelunasan delivery atomik: sale + stok + counter + update order dalam satu transaksi. */
+export async function lunasiPenjualanDelivery(pendingOrderId, params) {
+  const sale = await simpanPenjualan({ ...params, pendingOrderId });
+  return { sale, order: sale._updatedOrder };
 }
 
 export async function updateStatusDelivery(saleId, { statusKirim, resi } = {}) {

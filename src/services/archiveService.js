@@ -14,6 +14,7 @@ export async function archiveOldData(cutoffDate) {
   const shifts = await getAll('shifts');
   const cashflow = await getAll('cashflow');
   const stockMoves = await getAll('stockMoves');
+  const deliveryOrders = await getAll('deliveryOrders');
 
   // Filter data lama (jangan sentuh shift yang masih terbuka beserta transaksinya)
   const openShiftIds = new Set(shifts.filter(sh => sh.status === 'open').map(sh => sh.id));
@@ -22,6 +23,8 @@ export async function archiveOldData(cutoffDate) {
   const oldPurchases = purchases.filter(p => p.tanggal < cutoffDate);
   const oldCashflow = cashflow.filter(c => c.tanggal < cutoffDate && !openShiftIds.has(c.shiftId));
   const oldStockMoves = stockMoves.filter(m => m.tanggal < cutoffDate);
+  // Hanya order delivery final (lunas) atau batal; JANGAN arsipkan order pending aktif
+  const oldDeliveryOrders = deliveryOrders.filter(o => o.tanggal < cutoffDate && (o.statusBayar === 'lunas' || o.batal));
 
   // Arsip bundle
   const archive = {
@@ -31,15 +34,17 @@ export async function archiveOldData(cutoffDate) {
     purchases: oldPurchases,
     shifts: oldShifts,
     cashflow: oldCashflow,
-    stockMoves: oldStockMoves
+    stockMoves: oldStockMoves,
+    deliveryOrders: oldDeliveryOrders
   };
 
   // Hapus dari IndexedDB
   const db = await openDB();
   await transaction(
-    ['sales', 'purchases', 'shifts', 'cashflow', 'stockMoves'],
+    ['sales', 'purchases', 'shifts', 'cashflow', 'stockMoves', 'deliveryOrders'],
     'readwrite',
     (stores) => {
+      oldDeliveryOrders.forEach(o => stores.deliveryOrders.delete(o.id));
       oldSales.forEach(s => stores.sales.delete(s.id));
       oldPurchases.forEach(p => stores.purchases.delete(p.id));
       oldShifts.forEach(sh => stores.shifts.delete(sh.id));
@@ -55,7 +60,8 @@ export async function archiveOldData(cutoffDate) {
       purchases: oldPurchases.length,
       shifts: oldShifts.length,
       cashflow: oldCashflow.length,
-      stockMoves: oldStockMoves.length
+      stockMoves: oldStockMoves.length,
+      deliveryOrders: oldDeliveryOrders.length
     }
   };
 }
@@ -94,9 +100,10 @@ export async function restoreArchive(archiveJson) {
     : archiveJson;
 
   await transaction(
-    ['sales', 'purchases', 'shifts', 'cashflow', 'stockMoves'],
+    ['sales', 'purchases', 'shifts', 'cashflow', 'stockMoves', 'deliveryOrders'],
     'readwrite',
     (stores) => {
+      archive.deliveryOrders?.forEach(o => stores.deliveryOrders.put(o));
       archive.sales?.forEach(s => stores.sales.put(s));
       archive.purchases?.forEach(p => stores.purchases.put(p));
       archive.shifts?.forEach(sh => stores.shifts.put(sh));
@@ -111,7 +118,8 @@ export async function restoreArchive(archiveJson) {
       purchases: archive.purchases?.length || 0,
       shifts: archive.shifts?.length || 0,
       cashflow: archive.cashflow?.length || 0,
-      stockMoves: archive.stockMoves?.length || 0
+      stockMoves: archive.stockMoves?.length || 0,
+      deliveryOrders: archive.deliveryOrders?.length || 0
     }
   };
 }

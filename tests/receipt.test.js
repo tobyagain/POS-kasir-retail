@@ -94,3 +94,15 @@ test('renderHTML 58mm: Toko Plastik Dahlia memakai large-fit, nowrap, dan overfl
   assert.match(html58, /class="center large large-fit nowrap">Toko Plastik Dahlia<\/div>/);
   assert.match(html58, /overflow-wrap:\s*break-word;/);
 });
+
+test('renderESCPOS 58mm: row left+right melebihi 32 karakter dipotong tanpa menimpa right', () => {
+  const doc = [{ type: 'row', left: 'Total Barang Sangat Panjang Sekali Nama', right: 'Rp 1.234.567' }];
+  const bytes = renderESCPOS(doc, '58');
+  const text = new TextDecoder().decode(bytes);
+  // Ambil baris isi saja (abaikan byte kontrol ESC/POS yang menempel di awal baris)
+  const lines = text.split('\n').map(l => l.match(/Total.*Rp 1\.234\.567/)?.[0]).filter(Boolean);
+  assert.equal(lines.length, 1);
+  assert.ok(lines[0].length <= 32, 'baris tidak boleh melebihi 32 karakter');
+  assert.ok(lines[0].endsWith('Rp 1.234.567'), 'nilai right harus utuh');
+  assert.ok(lines[0].startsWith('Total'), 'left tetap terbaca (dipotong dengan ...)');
+});

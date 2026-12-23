@@ -192,13 +192,10 @@ function bindKasirPanelDelegation() {
     if (action === 'open-diskon') openDiskonNotaModal();
     if (action === 'preview-invoice') previewDraftInvoice();
     if (action === 'open-checkout') openCheckout();
-    if (action === 'quick-exact-cash') bayarTunaiUangPasInstan();
-    if (action === 'quick-pending-delivery') simpanPendingDeliveryCepat();
     if (action === 'hold-or-list') handleHoldOrList();
     if (action === 'open-hold-list') openHoldList();
     if (action === 'reset-keranjang') resetKeranjang();
     if (action === 'cetak-ulang') cetakUlang();
-    if (action === 'hapus-item') hapusItem(index);
     if (action === 'edit-item') openEditItem(index);
     if (action === 'qty-minus') ubahQty(index, -1);
     if (action === 'qty-plus') ubahQty(index, 1);
@@ -1171,13 +1168,11 @@ function openHoldList() {
 }
 
 async function resumeHeldOrder(orderId) {
-  if (!shiftAktif) {
-    const shiftTerbaru = await getShiftTerbuka();
-    if (!shiftTerbaru) {
-      showToast('Buka shift terlebih dahulu sebelum melanjutkan pesanan', 'warn');
-      return false;
-    }
-    shiftAktif = shiftTerbaru;
+  const shiftTerbaru = await getShiftTerbuka();
+  shiftAktif = shiftTerbaru;
+  if (!shiftTerbaru) {
+    showToast('Buka shift terlebih dahulu sebelum melanjutkan pesanan', 'warn');
+    return false;
   }
 
   const candidate = listHeldOrders().find(o => o.id === orderId);
@@ -1251,6 +1246,9 @@ async function refreshDeliveryBadge() {
     if (heldCount > 0) {
       badge.textContent = String(heldCount);
       badge.style.display = 'inline-flex';
+    } else {
+      badge.textContent = '0';
+      badge.style.display = 'none';
     }
   }
 }

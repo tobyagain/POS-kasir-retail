@@ -31,7 +31,8 @@ export function omzetPerMetode(sales) {
 
 function alokasiItemSale(sale) {
   const items = Array.isArray(sale.items) ? sale.items : [];
-  const totalBruto = items.reduce((sum, it) => sum + (it.subtotal || 0), 0);
+  const itemSubOf = (it) => it.subtotal ?? ((it.qty || 0) * (it.hargaJualSnapshot || 0) - (it.diskonItem || 0));
+  const totalBruto = items.reduce((sum, it) => sum + Number(itemSubOf(it) || 0), 0);
   const diskonNota = Number(sale.diskonNota || 0);
   let diskonTeralokasi = 0;
 
@@ -40,7 +41,7 @@ function alokasiItemSale(sale) {
     const hargaJual = Number(it.hargaJualSnapshot || 0);
     const hppUnit = Number(it.hppSnapshot || 0);
     const diskonItem = Number(it.diskonItem || 0);
-    const subtotal = Number(it.subtotal ?? (qty * hargaJual - diskonItem));
+    const subtotal = Number(it.subtotal ?? ((it.qty || 0) * (it.hargaJualSnapshot || 0) - (it.diskonItem || 0)));
     const alokDiskonNota = index === items.length - 1
       ? diskonNota - diskonTeralokasi
       : totalBruto > 0 ? Math.floor(diskonNota * (subtotal / totalBruto)) : 0;

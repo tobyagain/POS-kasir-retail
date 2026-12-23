@@ -139,7 +139,6 @@ function initDynamicActions() {
       }
     }
     if (action === 'back-kasir') window.initKasirUI();
-    if (action === 'show-delivery') window.showDeliveryList();
     if (action === 'show-opname') window.showOpnameStok();
     if (action === 'show-form-barang-masuk') window.showFormBarangMasuk();
     if (action === 'tambah-item-bm') window.tambahItem();
@@ -298,7 +297,16 @@ window.refreshTopbar = refreshTopbar;
     // Global bantuan shortcut (Alt+F1 / ?) & fokus cepat pencarian produk
     const toggleHelp = () => {
       const modal = document.getElementById('shortcut-modal');
-      setShortcutModalOpen(Boolean(modal?.hidden));
+      if (!modal) return;
+      if (!modal.hidden) {
+        setShortcutModalOpen(false);
+        return;
+      }
+      const otherModalOpen = Boolean(
+        document.querySelector('.pos-modal-backdrop, [role="dialog"][aria-modal="true"]:not(#shortcut-modal):not([hidden])')
+      );
+      if (otherModalOpen) return;
+      setShortcutModalOpen(true);
     };
     registerShortcut('alt+f1', toggleHelp, { allowInInput: true });
     registerShortcut('?', toggleHelp, { onlyOutsideInput: true });

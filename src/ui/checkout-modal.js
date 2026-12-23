@@ -157,9 +157,7 @@ export function openCheckoutModal({
   let splitPayments = [];
   let splitSelectedMetode = 'tunai';
   let busy = false;
-  let view = 'checkout'; // 'checkout' | 'done'
   let completedSale = null;
-  let completedCanvas = null;
 
   const overlay = document.createElement('div');
   overlay.id = MODAL_ID;
@@ -509,8 +507,7 @@ export function openCheckoutModal({
   }
 
   function renderCheckoutView() {
-    view = 'checkout';
-    const total = getTotalNetto();
+      const total = getTotalNetto();
     const meta = METHOD_META[selectedMode] || METHOD_META.cash;
     const isDlv = hasDeliveryData();
     const saranTunai = selectedMode === 'cash' ? hitungSaranUangTunai(total) : [];

@@ -4,7 +4,7 @@ import { listPenjualan } from '../services/saleService.js';
 import { listCashflow } from '../services/cashflowService.js';
 import { getBackupStatus, performBackup } from '../services/backupService.js';
 import { bindNumericInput, readNumericInput } from './numeric-input.js';
-import { alokasiPembayaranNetto } from '../core/reports.js';
+import { alokasiPembayaranNetto, omzetBarang, totalOngkir } from '../core/reports.js';
 import { escapeHtml, formatRupiah, formatWaktu, formatJam, showToast } from './utils.js';
 
 export async function initShiftUI() {
@@ -82,7 +82,7 @@ async function renderFormBuka() {
                         <td style="font-weight:600;">${escapeHtml(s.kasir)}</td>
                         <td style="color:var(--text-soft);">${formatWaktu(s.buka)}</td>
                         <td style="color:var(--text-soft);">${s.tutup ? formatWaktu(s.tutup) : '-'}</td>
-                        <td class="text-right font-bold">${s.ringkasan ? formatRupiah(s.ringkasan.omzet) : '-'}</td>
+                        <td class="text-right font-bold">${s.ringkasan ? formatRupiah(s.ringkasan.omzetBarang ?? s.ringkasan.omzet) : '-'}${s.ringkasan?.totalOngkir > 0 ? `<div style="font-size:11px; color:var(--text-mute);">+ Ongkir ${formatRupiah(s.ringkasan.totalOngkir)}</div>` : ''}</td>
                         <td style="font-size:12px; color:var(--text-soft);">${s.ringkasan?.perMetode ? escapeHtml(formatPerMetodeCompact(s.ringkasan.perMetode)) : '-'}</td>
                         <td class="text-right">${renderSelisihBadge(s.selisih)}</td>
                       </tr>
@@ -136,6 +136,8 @@ async function renderShiftAktif(shift) {
   const totalTransaksi = salesValid.length;
   const totalVoid = salesVoid.length;
   const totalOmzet = salesValid.reduce((sum, s) => sum + s.totalNetto, 0);
+  const totalOmzetBarang = omzetBarang(salesValid);
+  const totalOngkirShift = totalOngkir(salesValid);
 
   const { hitungKasSistem, totalTunaiPenjualan, totalKasManual } = await import('../core/shift.js');
   const kasSistem = hitungKasSistem(shift, sales, cashflows);
@@ -173,9 +175,9 @@ async function renderShiftAktif(shift) {
             <div class="kpi-sub">${totalVoid > 0 ? `${totalVoid} transaksi void` : 'Tanpa void'}</div>
           </div>
           <div class="kpi-card kpi-card--ok">
-            <div class="kpi-label">Total Omzet</div>
-            <div class="kpi-value" style="color:var(--ok-text);">${formatRupiah(totalOmzet)}</div>
-            <div class="kpi-sub">Semua metode bayar</div>
+            <div class="kpi-label">Omzet Barang</div>
+            <div class="kpi-value" style="color:var(--ok-text);">${formatRupiah(totalOmzetBarang)}</div>
+            <div class="kpi-sub">${totalOngkirShift > 0 ? `+ Ongkir ${formatRupiah(totalOngkirShift)} (Total ${formatRupiah(totalOmzet)})` : 'Semua metode bayar'}</div>
           </div>
           <div class="kpi-card kpi-card--accent">
             <div class="kpi-label">Tunai Terkumpul</div>

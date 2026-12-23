@@ -1,8 +1,8 @@
 // deliveryOrderService — orkestrasi order delivery pending (belum bayar) & pelunasan
 import { getByKey, getAll, put, transaction, generateId, formatNomorDokumen, getPeriode } from '../data/db.js';
-import { validateDeliveryInput } from '../core/checkout.js';
+import { validateDeliveryInput, nextCounterSeq } from '../core/checkout.js';
 import { upsertPelanggan } from './customerService.js';
-import { simpanPenjualan } from './saleService.js';
+import { lunasiPenjualanDelivery } from './saleService.js';
 
 function money(value, name) {
   const n = Number(value);
@@ -55,10 +55,13 @@ export async function buatPendingDelivery({ items, diskonNota = 0, ongkir = 0, d
   await transaction(['deliveryOrders', 'meta'], 'readwrite', (stores, tx) => {
     const counterReq = stores.meta.get('counterDelivery');
     counterReq.onsuccess = () => {
+     const resetReq = stores.meta.get('resetStrukBulanan');
+     resetReq.onsuccess = () => {
       const counter = counterReq.result?.value || { periode: '', next: 1 };
-      const seq = counter.periode === periode ? counter.next : 1;
+      const resetBulanan = resetReq.result?.value ?? true;
+      const { seq, next } = nextCounterSeq(counter, periode, resetBulanan);
       const noOrder = formatNomorDokumen('DO', periode, seq);
-      stores.meta.put({ key: 'counterDelivery', value: { periode, next: seq + 1 } });
+      stores.meta.put({ key: 'counterDelivery', value: { periode, next } });
 
       savedOrder = {
         id: generateId('dlv'),
@@ -87,6 +90,8 @@ export async function buatPendingDelivery({ items, diskonNota = 0, ongkir = 0, d
       };
 
       stores.deliveryOrders.put(savedOrder);
+     };
+     resetReq.onerror = () => tx.abort();
     };
     counterReq.onerror = () => tx.abort();
   });
@@ -103,7 +108,7 @@ export async function lunasiPendingDelivery(orderId, { shiftId, pembayaran, kasi
   if (order.batal) throw new Error('Order delivery sudah dibatalkan');
   if (order.statusBayar !== 'belum_bayar') throw new Error('Order delivery sudah lunas');
 
-  const savedSale = await simpanPenjualan({
+  const { sale: savedSale, order: updatedOrder } = await lunasiPenjualanDelivery(order.id, {
     shiftId,
     items: order.items,
     diskonNota: order.diskonNota,
@@ -119,15 +124,6 @@ export async function lunasiPendingDelivery(orderId, { shiftId, pembayaran, kasi
     kasir: kasir || order.kasir
   });
 
-  const updatedOrder = {
-    ...order,
-    statusBayar: 'lunas',
-    statusKirim: 'diproses',
-    saleId: savedSale.id,
-    dilunasiPada: Date.now()
-  };
-
-  await put('deliveryOrders', updatedOrder);
   return { sale: savedSale, order: updatedOrder };
 }
 

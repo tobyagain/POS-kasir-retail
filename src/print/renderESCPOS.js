@@ -68,10 +68,20 @@ export function renderESCPOS(receiptDoc, width = '58') {
       bytes.push(...ALIGN_LEFT);
       if (line.bold) bytes.push(...BOLD_ON);
 
-      const left = line.left;
-      const right = line.right;
-      const spaceCount = charWidth - left.length - right.length;
-      const row = left + ' '.repeat(Math.max(0, spaceCount)) + right;
+      const left = String(line.left ?? '');
+      const right = String(line.right ?? '');
+      let row;
+      if (left.length + right.length + 1 > charWidth) {
+        if (right.length >= charWidth) {
+          row = right.slice(0, charWidth);
+        } else {
+          const maxLeft = Math.max(0, charWidth - right.length - 1);
+          const safeLeft = maxLeft >= 4 ? truncate(left, maxLeft) : left.slice(0, maxLeft);
+          row = safeLeft + ' '.repeat(Math.max(1, charWidth - safeLeft.length - right.length)) + right;
+        }
+      } else {
+        row = left + ' '.repeat(Math.max(1, charWidth - left.length - right.length)) + right;
+      }
 
       bytes.push(...textToBytes(row));
       bytes.push(LF);

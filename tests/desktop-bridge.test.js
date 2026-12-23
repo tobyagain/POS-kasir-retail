@@ -77,12 +77,15 @@ describe('Tauri v2 configuration & icons integrity', () => {
 
     assert.equal(conf.$schema, 'https://schema.tauri.app/config/2');
     assert.equal(conf.productName, 'POS Retail UMKM');
-    assert.equal(conf.version, '1.0.3');
+    assert.equal(conf.version, '1.0.4');
     assert.equal(conf.identifier, 'id.umkm.posretail');
     assert.equal(conf.build.beforeBuildCommand, 'node scripts/prepare-tauri-dist.mjs');
     assert.equal(conf.build.frontendDist, '../dist-tauri');
     assert.equal(conf.app.withGlobalTauri, true);
-    assert.equal(conf.app.security.csp, null);
+    assert.ok(
+      typeof conf.app?.security?.csp === 'string' && conf.app.security.csp.includes("default-src 'self'"),
+      'WebView2 CSP must be configured'
+    );
     assert.equal(conf.bundle.active, true);
     assert.deepEqual(conf.bundle.targets, ['nsis']);
     assert.ok(conf.plugins?.updater?.pubkey && conf.plugins.updater.pubkey.length > 20, 'Updater pubkey must be configured');
@@ -96,6 +99,11 @@ describe('Tauri v2 configuration & icons integrity', () => {
       assert.ok(fs.existsSync(iconPath), `Missing icon file: ${relIcon}`);
       assert.ok(fs.statSync(iconPath).size > 0, `Empty icon file: ${relIcon}`);
     }
+  });
+
+  it('prepare-tauri-dist.mjs excludes Markdown docs from runtime bundle', () => {
+    const script = fs.readFileSync(path.join(ROOT_DIR, 'scripts', 'prepare-tauri-dist.mjs'), 'utf8');
+    assert.ok(/toLowerCase\(\)\.endsWith\('\.md'\)/.test(script), 'copyDirFiltered must skip .md files');
   });
 
   it('capabilities/default.json grants core:default and dialog:default to main window', () => {

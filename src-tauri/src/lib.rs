@@ -315,6 +315,13 @@ fn write_backup_file(
     }
     let safe_name = sanitize_backup_filename(&filename)?;
     let dir = PathBuf::from(dir_trimmed);
+    if !dir.is_absolute()
+        || dir
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err("Folder backup harus berupa path absolut tanpa '..'.".to_string());
+    }
     fs::create_dir_all(&dir)
         .map_err(|e| format!("Gagal membuat folder backup: {e}"))?;
 
