@@ -12,6 +12,7 @@ const ALIGN_RIGHT = [ESC, 0x61, 0x02];
 const BOLD_ON = [ESC, 0x45, 0x01];
 const BOLD_OFF = [ESC, 0x45, 0x00];
 const SIZE_NORMAL = [GS, 0x21, 0x00];
+const SIZE_TALL = [GS, 0x21, 0x01]; // 1x width + 2x height (muat 32 karakter penuh di 58mm)
 const SIZE_LARGE = [GS, 0x21, 0x11]; // 2x width + height
 const CUT_PAPER = [GS, 0x56, 0x00]; // Full cut
 
@@ -33,19 +34,36 @@ export function renderESCPOS(receiptDoc, width = '58') {
       else if (line.align === 'right') bytes.push(...ALIGN_RIGHT);
       else bytes.push(...ALIGN_LEFT);
 
-      // Size
-      if (line.size === 'large') bytes.push(...SIZE_LARGE);
-      else bytes.push(...SIZE_NORMAL);
+      const rawText = String(line.content ?? '');
 
-      // Bold
-      if (line.bold) bytes.push(...BOLD_ON);
+      if (line.size === 'large') {
+        const text = rawText.trim();
+        const maxDoubleWidth = Math.floor(charWidth / 2); // 16 utk 58mm, 24 utk 80mm
+        const useDoubleWidth = text.length <= maxDoubleWidth;
+        const effectiveWidth = useDoubleWidth ? maxDoubleWidth : charWidth;
 
-      bytes.push(...textToBytes(line.content));
-      bytes.push(LF);
+        bytes.push(...(useDoubleWidth ? SIZE_LARGE : SIZE_TALL));
+        bytes.push(...BOLD_ON);
 
-      // Reset
-      if (line.bold) bytes.push(...BOLD_OFF);
-      bytes.push(...SIZE_NORMAL);
+        wrapLine(text, effectiveWidth).forEach(part => {
+          bytes.push(...textToBytes(part));
+          bytes.push(LF);
+        });
+
+        bytes.push(...BOLD_OFF);
+        bytes.push(...SIZE_NORMAL);
+      } else {
+        bytes.push(...SIZE_NORMAL);
+        if (line.bold) bytes.push(...BOLD_ON);
+
+        const wrapped = wrapTextWithIndent(rawText, charWidth);
+        wrapped.forEach(part => {
+          bytes.push(...textToBytes(part));
+          bytes.push(LF);
+        });
+
+        if (line.bold) bytes.push(...BOLD_OFF);
+      }
     } else if (line.type === 'row') {
       bytes.push(...ALIGN_LEFT);
       if (line.bold) bytes.push(...BOLD_ON);
@@ -93,6 +111,64 @@ function textToBytes(str) {
 
 function formatRupiah(n) {
   return 'Rp ' + n.toLocaleString('id-ID');
+}
+
+function wrapLine(text, maxWidth) {
+  const limit = Math.max(1, Number(maxWidth) || 32);
+  const paragraphs = String(text ?? '').split(/\r?\n/);
+  const result = [];
+
+  for (const para of paragraphs) {
+    const trimmed = para.trim();
+    if (!trimmed) {
+      result.push('');
+      continue;
+    }
+    const words = trimmed.split(/\s+/);
+    let current = '';
+
+    for (const word of words) {
+      if (!current) {
+        if (word.length <= limit) {
+          current = word;
+        } else {
+          for (let i = 0; i < word.length; i += limit) {
+            result.push(word.slice(i, i + limit));
+          }
+        }
+      } else if (current.length + 1 + word.length <= limit) {
+        current += ' ' + word;
+      } else {
+        result.push(current);
+        if (word.length <= limit) {
+          current = word;
+        } else {
+          for (let i = 0; i < word.length; i += limit) {
+            result.push(word.slice(i, i + limit));
+          }
+          current = '';
+        }
+      }
+    }
+
+    if (current) result.push(current);
+  }
+
+  return result.length > 0 ? result : [''];
+}
+
+function wrapTextWithIndent(rawText, maxWidth) {
+  const lines = String(rawText ?? '').split(/\r?\n/);
+  const out = [];
+  for (const line of lines) {
+    const indent = line.startsWith('  ') ? '  ' : '';
+    const innerWidth = Math.max(1, maxWidth - indent.length);
+    const wrapped = wrapLine(line, innerWidth);
+    for (const part of wrapped) {
+      out.push(indent + part);
+    }
+  }
+  return out;
 }
 
 function truncate(str, maxLen) {

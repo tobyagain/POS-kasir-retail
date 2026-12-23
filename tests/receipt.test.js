@@ -48,3 +48,49 @@ test('renderESCPOS menghasilkan Uint8Array untuk 58mm & 80mm', () => {
   assert.ok(bytes80 instanceof Uint8Array);
   assert.ok(bytes80.length > bytes58.length);
 });
+
+function hasByteSequence(haystack, needle) {
+  for (let i = 0; i <= haystack.length - needle.length; i++) {
+    let ok = true;
+    for (let j = 0; j < needle.length; j++) {
+      if (haystack[i + j] !== needle[j]) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return true;
+  }
+  return false;
+}
+
+test('renderESCPOS 58mm: nama pendek pakai GS ! 0x11 (2x width & height)', () => {
+  const doc = buildReceipt(sampleSale, { nama: 'Toko Maju' });
+  const bytes = renderESCPOS(doc, '58');
+  assert.ok(hasByteSequence(bytes, [0x1D, 0x21, 0x11]));
+  const decoded = new TextDecoder().decode(bytes);
+  assert.ok(decoded.includes('Toko Maju\n'));
+});
+
+test('renderESCPOS 58mm: Toko Plastik Dahlia pakai GS ! 0x01 + bold dan utuh 1 baris', () => {
+  const doc = buildReceipt(sampleSale, { nama: 'Toko Plastik Dahlia' });
+  const bytes = renderESCPOS(doc, '58');
+  assert.ok(hasByteSequence(bytes, [0x1D, 0x21, 0x01]));
+  assert.ok(hasByteSequence(bytes, [0x1B, 0x45, 0x01]));
+  const decoded = new TextDecoder().decode(bytes);
+  assert.ok(decoded.includes('Toko Plastik Dahlia\n'));
+});
+
+test('renderESCPOS 58mm: teks sangat panjang membungkus pada batas kata', () => {
+  const longName = 'Toko Serba Ada Cahaya Nusantara Sejahtera';
+  const doc = buildReceipt(sampleSale, { nama: longName });
+  const bytes = renderESCPOS(doc, '58');
+  const decoded = new TextDecoder().decode(bytes);
+  assert.ok(decoded.includes('Toko Serba Ada Cahaya Nusantara\nSejahtera\n'));
+});
+
+test('renderHTML 58mm: Toko Plastik Dahlia memakai large-fit, nowrap, dan overflow-wrap break-word', () => {
+  const doc = buildReceipt(sampleSale, { nama: 'Toko Plastik Dahlia' });
+  const html58 = renderHTML(doc, '58');
+  assert.match(html58, /class="center large large-fit nowrap">Toko Plastik Dahlia<\/div>/);
+  assert.match(html58, /overflow-wrap:\s*break-word;/);
+});

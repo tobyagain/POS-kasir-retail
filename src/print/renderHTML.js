@@ -11,9 +11,13 @@ export function renderHTML(receiptDoc, width = '58') {
     if (line.type === 'separator') {
       html += '<div class="separator"></div>';
     } else if (line.type === 'text') {
+      const trimmedLen = String(line.content || '').trim().length;
+      const isLargeFit = line.size === 'large' && width !== '80' && trimmedLen > 16;
       const cls = [
         line.align || 'left',
         line.size === 'large' ? 'large' : '',
+        isLargeFit ? 'large-fit' : '',
+        isLargeFit && trimmedLen <= 24 ? 'nowrap' : '',
         line.bold ? 'bold' : ''
       ].filter(Boolean).join(' ');
       html += `<div class="${cls}">${escapeHtml(line.content)}</div>`;
@@ -54,7 +58,7 @@ export function renderHTML(receiptDoc, width = '58') {
       color: #000;
       background: #fff;
       padding: 1mm 2mm 6mm;
-      overflow-wrap: anywhere;
+      overflow-wrap: break-word;
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
     }
@@ -66,6 +70,14 @@ export function renderHTML(receiptDoc, width = '58') {
       font-size: 15px;
       font-weight: 700;
       margin: 3px 0;
+    }
+    .large-fit {
+      font-size: 13px;
+      letter-spacing: -0.015em;
+      line-height: 1.25;
+    }
+    .nowrap {
+      white-space: nowrap;
     }
     .bold { font-weight: 700; }
     .separator {
