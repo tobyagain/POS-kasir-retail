@@ -1,6 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hitungTotalTagihan, validateDeliveryInput } from '../src/core/checkout.js';
+import { hitungTotalTagihan, validateDeliveryInput, resolveCheckoutPayments } from '../src/core/checkout.js';
+import {
+  listPelanggan,
+  cariPelanggan,
+  upsertPelanggan,
+  importPelangganBulk,
+  invalidateCustomerCache
+} from '../src/services/customerService.js';
 import { buildReceipt } from '../src/core/receipt.js';
 import {
   labaKotor,
@@ -413,4 +420,148 @@ test('parseImportPelanggan mendukung CSV comma gaya Olsera dengan kolom address 
   });
   assert.equal(res.errors.length, 1);
   assert.equal(res.errors[0].row, 4);
+});
+
+// --- resolveCheckoutPayments & customerService cache ---
+
+test('resolveCheckoutPayments mendukung auto-tunai uang pas dan split payment', () => {
+  assert.deepEqual(resolveCheckoutPayments([], 50000, 50000), [{ metode: 'tunai', jumlah: 50000 }]);
+  assert.deepEqual(
+    resolveCheckoutPayments([{ metode: 'qris', jumlah: 30000 }], 20000, 50000),
+    [{ metode: 'qris', jumlah: 30000 }, { metode: 'tunai', jumlah: 20000 }]
+  );
+  // Jika sudah lunas, pending cash tidak ditambahkan ganda
+  assert.deepEqual(
+    resolveCheckoutPayments([{ metode: 'transfer', jumlah: 50000 }], 50000, 50000),
+    [{ metode: 'transfer', jumlah: 50000 }]
+  );
+});
+
+test('customerService cache mempercepat cariPelanggan 3000 data dan ter-invalidasi dengan benar', async () => {
+  const prevIDB = globalThis.indexedDB;
+  const rowsMap = new Map();
+  let getAllCount = 0;
+
+  for (let i = 1; i <= 3000; i++) {
+    rowsMap.set(`cus_${i}`, {
+      id: `cus_${i}`,
+      nama: i === 2792 ? 'Budi Hartono Spesial' : `Pelanggan ${i}`,
+      telepon: i === 2792 ? '0812-9876-5432' : `0810000${String(i).padStart(4, '0')}`,
+      alamat: i === 2792 ? 'Jl. Melati No. 88, Bandung' : `Jl. Contoh No. ${i}`,
+      catatan: i % 2 === 0 ? 'whatsapp' : 'tokopedia',
+      dibuat: i,
+      diubah: i
+    });
+  }
+
+  const fakeDB = {
+    transaction(_storeNames, _mode) {
+      const tx = {
+        oncomplete: null,
+        onerror: null,
+        onabort: null,
+        objectStore() {
+          return {
+            getAll() {
+              getAllCount++;
+              const req = { result: Array.from(rowsMap.values()), onsuccess: null, onerror: null };
+              queueMicrotask(() => req.onsuccess?.());
+              return req;
+            },
+            get(key) {
+              const req = { result: rowsMap.get(key), onsuccess: null, onerror: null };
+              queueMicrotask(() => req.onsuccess?.());
+              return req;
+            },
+            put(rec) {
+              rowsMap.set(rec.id, rec);
+              const req = { result: rec.id, onsuccess: null, onerror: null };
+              queueMicrotask(() => req.onsuccess?.());
+              return req;
+            }
+          };
+        },
+        abort() {
+          queueMicrotask(() => tx.onabort?.());
+        }
+      };
+      queueMicrotask(() => tx.oncomplete?.());
+      return tx;
+    }
+  };
+
+  globalThis.indexedDB = {
+    open() {
+      const req = { result: fakeDB, onsuccess: null, onerror: null, onupgradeneeded: null };
+      queueMicrotask(() => req.onsuccess?.());
+      return req;
+    }
+  };
+
+  try {
+    invalidateCustomerCache();
+
+    // Panggilan pertama mengisi cache
+    const all = await listPelanggan();
+    assert.equal(all.length, 3000);
+    assert.equal(all[0].id, 'cus_3000'); // urut diubah desc
+    assert.equal(getAllCount, 1);
+
+    // Search berulang membaca dari cache (getAllCount tetap 1)
+    const defaultLimit = await cariPelanggan('');
+    assert.equal(defaultLimit.length, 15);
+    assert.equal(getAllCount, 1);
+
+    const byName = await cariPelanggan('budi hartono');
+    assert.equal(byName.length, 1);
+    assert.equal(byName[0].id, 'cus_2792');
+
+    const byPhoneDigits = await cariPelanggan('081298765432');
+    assert.equal(byPhoneDigits.length, 1);
+    assert.equal(byPhoneDigits[0].id, 'cus_2792');
+
+    const byMultiToken = await cariPelanggan('budi bandung');
+    assert.equal(byMultiToken.length, 1);
+    assert.equal(byMultiToken[0].id, 'cus_2792');
+    assert.equal(getAllCount, 1);
+
+    // Perubahan eksternal (simulasi restore DB) belum terlihat sampai invalidateCustomerCache()
+    rowsMap.set('cus_ext', {
+      id: 'cus_ext',
+      nama: 'Pelanggan Restore',
+      telepon: '089988776655',
+      alamat: 'Jl. Restore 1',
+      catatan: 'backup',
+      dibuat: 999999,
+      diubah: 999999
+    });
+    assert.equal((await cariPelanggan('Pelanggan Restore')).length, 0);
+    assert.equal(getAllCount, 1);
+
+    invalidateCustomerCache();
+    const afterInvalidate = await cariPelanggan('Pelanggan Restore');
+    assert.equal(afterInvalidate.length, 1);
+    assert.equal(getAllCount, 2);
+
+    // upsertPelanggan otomatis invalidasi cache
+    await upsertPelanggan({
+      nama: 'Siti Upsert Baru',
+      telepon: '085511223344',
+      alamat: 'Jl. Anggrek 9',
+      catatan: 'whatsapp'
+    });
+    const afterUpsert = await cariPelanggan('Siti Upsert Baru');
+    assert.equal(afterUpsert.length, 1);
+
+    // importPelangganBulk otomatis invalidasi cache
+    const resBulk = await importPelangganBulk([
+      { nama: 'Andi Bulk Baru', telepon: '087766554433', alamat: 'Jl. Mawar 12', catatan: 'tokopedia' }
+    ]);
+    assert.equal(resBulk.baru, 1);
+    const afterBulk = await cariPelanggan('Andi Bulk Baru');
+    assert.equal(afterBulk.length, 1);
+  } finally {
+    invalidateCustomerCache();
+    globalThis.indexedDB = prevIDB;
+  }
 });

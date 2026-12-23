@@ -5,12 +5,14 @@ import { renderHTML } from '../print/renderHTML.js';
 import { renderESCPOS } from '../print/renderESCPOS.js';
 import { openDrawer } from '../print/drawer.js';
 import { printBytes, isBluetoothSupported } from '../print/bluetooth.js';
+import { isDesktopApp, printRawEscpos, concatEscposBytes } from './desktopBridge.js';
 
 export async function cetakStruk(sale) {
   const toko = (await getByKey('meta', 'toko'))?.value || { nama: 'Toko Saya', alamat: '', telp: '' };
   const printerEnabled = (await getByKey('meta', 'printerEnabled'))?.value ?? false;
   const printerWidth = (await getByKey('meta', 'printerWidth'))?.value || '58';
   const printMethod = (await getByKey('meta', 'printMethod'))?.value || 'browser';
+  const printerName = (await getByKey('meta', 'printerName'))?.value || '';
   const drawerEnabled = (await getByKey('meta', 'drawerEnabled'))?.value ?? false;
 
   // Build dokumen netral
@@ -28,9 +30,56 @@ export async function cetakStruk(sale) {
   } else if (printMethod === 'escpos') {
     // Mode ESC/POS: Bluetooth
     await cetakViaESCPOS(doc, printerWidth, drawerEnabled);
+  } else if (printMethod === 'tauri-escpos') {
+    // Mode Desktop .exe: silent Win32 ESC/POS (fallback ke browser jika dibuka di web/PWA)
+    if (isDesktopApp()) {
+      await cetakViaTauriESCPOS(doc, printerWidth, printerName, drawerEnabled);
+    } else {
+      cetakViaBrowser(doc, printerWidth);
+    }
   } else {
     throw new Error('printMethod tidak valid');
   }
+}
+
+async function cetakViaTauriESCPOS(doc, width, printerName, drawerEnabled) {
+  const receiptBytes = renderESCPOS(doc, width);
+  const payload = drawerEnabled
+    ? concatEscposBytes(receiptBytes, openDrawer())
+    : receiptBytes;
+  await printRawEscpos(printerName, payload);
+}
+
+/**
+ * Tes cetak struk uji ke printer thermal Windows dari layar Pengaturan (.exe).
+ */
+export async function testPrintDesktop(printerName, width = '58') {
+  if (!isDesktopApp()) {
+    throw new Error('Test Print Win32 hanya tersedia di aplikasi desktop (.exe).');
+  }
+  const toko = (await getByKey('meta', 'toko'))?.value || { nama: 'POS Retail UMKM' };
+  const doc = [
+    { type: 'text', align: 'center', bold: true, size: 'large', content: toko.nama || 'POS Retail UMKM' },
+    { type: 'text', align: 'center', content: 'TES PRINTER THERMAL WIN32' },
+    { type: 'separator' },
+    { type: 'row', left: 'Mode', right: 'ESC/POS Silent' },
+    { type: 'row', left: 'Lebar', right: `${width}mm` },
+    { type: 'row', left: 'Waktu', right: new Date().toLocaleString('id-ID') },
+    { type: 'separator' },
+    { type: 'text', align: 'center', content: 'Printer siap digunakan.' },
+  ];
+  const bytes = renderESCPOS(doc, width);
+  await printRawEscpos(printerName, bytes);
+}
+
+/**
+ * Tes kirim sinyal buka laci kas (ESC p 0 25 250) ke printer Windows dari Pengaturan (.exe).
+ */
+export async function testOpenDrawerDesktop(printerName) {
+  if (!isDesktopApp()) {
+    throw new Error('Test Buka Laci Win32 hanya tersedia di aplikasi desktop (.exe).');
+  }
+  await printRawEscpos(printerName, openDrawer());
 }
 
 function cetakViaBrowser(doc, width) {

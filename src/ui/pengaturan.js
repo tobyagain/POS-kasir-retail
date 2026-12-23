@@ -1,6 +1,17 @@
 // UI Pengaturan — Identitas toko (+ logo), tema, printer, laci, metode bayar, backup, arsip
 import { getByKey, put } from '../data/db.js';
-import { pairBluetoothPrinter } from '../services/printService.js';
+import {
+  pairBluetoothPrinter,
+  testPrintDesktop,
+  testOpenDrawerDesktop,
+} from '../services/printService.js';
+import {
+  isDesktopApp,
+  listWindowsPrinters,
+  writeDesktopBackup,
+  getDefaultDesktopBackupDir,
+  pickDesktopBackupFolder,
+} from '../services/desktopBridge.js';
 import { exportDatabase, importDatabase } from '../services/reportService.js';
 import { autoArchiveOldData, restoreArchive } from '../services/archiveService.js';
 import { parseImportPelanggan } from '../core/importPelanggan.js';
@@ -79,6 +90,80 @@ function bindPengaturanDelegation() {
       showToast('Logo dihapus — kembali ke monogram toko', 'info');
     }
     if (action === 'pair-bluetooth') window.pairPrinterBluetooth();
+    if (action === 'refresh-windows-printers') {
+      target.disabled = true;
+      try {
+        await refreshWindowsPrinterDropdown();
+        showToast('Daftar printer Windows diperbarui', 'success');
+      } catch (err) {
+        showToast('Gagal memuat printer Windows: ' + err.message, 'error');
+      } finally {
+        target.disabled = false;
+      }
+    }
+    if (action === 'test-print-desktop') {
+      const printerName = document.getElementById('input-windows-printer-name')?.value?.trim() || '';
+      const width = document.querySelector('#form-printer select[name="printerWidth"]')?.value || '58';
+      target.disabled = true;
+      try {
+        await testPrintDesktop(printerName, width);
+        showToast(`Test print terkirim ke "${printerName}"`, 'success');
+      } catch (err) {
+        showToast('Gagal test print: ' + err.message, 'error');
+      } finally {
+        target.disabled = false;
+      }
+    }
+    if (action === 'test-drawer-desktop') {
+      const printerName = document.getElementById('input-windows-printer-name')?.value?.trim() || '';
+      target.disabled = true;
+      try {
+        await testOpenDrawerDesktop(printerName);
+        showToast(`Sinyal buka laci terkirim ke "${printerName}"`, 'success');
+      } catch (err) {
+        showToast('Gagal buka laci: ' + err.message, 'error');
+      } finally {
+        target.disabled = false;
+      }
+    }
+    if (action === 'pick-desktop-backup-dir') {
+      try {
+        const picked = await pickDesktopBackupFolder();
+        if (!picked) return;
+        await put('meta', { key: 'desktopBackupDir', value: picked });
+        const label = document.getElementById('desktop-backup-dir-label');
+        if (label) label.textContent = picked;
+        showToast('Folder auto-backup desktop disimpan', 'success');
+      } catch (err) {
+        showToast('Gagal pilih folder lokal: ' + err.message, 'error');
+      }
+    }
+    if (action === 'backup-desktop-now') {
+      target.disabled = true;
+      try {
+        let dir = (await getByKey('meta', 'desktopBackupDir'))?.value || '';
+        if (!dir) dir = await getDefaultDesktopBackupDir();
+        if (!dir) throw new Error('Folder backup lokal belum dipilih.');
+        await put('meta', { key: 'desktopBackupDir', value: dir });
+        const backup = await exportDatabase();
+        const now = new Date();
+        const yyyy = now.getFullYear();
+        const mm = String(now.getMonth() + 1).padStart(2, '0');
+        const dd = String(now.getDate()).padStart(2, '0');
+        const filename = `pos-autobackup-${yyyy}-${mm}-${dd}.json`;
+        const savedPath = await writeDesktopBackup(dir, filename, JSON.stringify(backup, null, 2), 7);
+        await put('meta', { key: 'backupTerakhir', value: Date.now() });
+        const label = document.getElementById('desktop-backup-dir-label');
+        if (label) label.textContent = dir;
+        await window.refreshTopbar?.();
+        await updateBackupSummaryMeta();
+        showToast(`Auto-backup tersimpan: ${savedPath}`, 'success');
+      } catch (err) {
+        showToast('Gagal auto-backup desktop: ' + err.message, 'error');
+      } finally {
+        target.disabled = false;
+      }
+    }
     if (action === 'export-backup') window.exportBackup();
     if (action === 'import-backup') window.importBackup();
     if (action === 'pick-backup-folder') {
@@ -259,7 +344,32 @@ function renderSwitchRow({ name, title, desc, checked, disabled = false }) {
   `;
 }
 
+function buildAutobackupLabel(date = new Date()) {
+  const yyyy = date.getFullYear();
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const dd = String(date.getDate()).padStart(2, '0');
+  return `pos-autobackup-${yyyy}-${mm}-${dd}.json`;
+}
+
+async function refreshWindowsPrinterDropdown() {
+  const select = document.getElementById('select-windows-printer');
+  const input = document.getElementById('input-windows-printer-name');
+  if (!select) return;
+  const printers = await listWindowsPrinters();
+  const current = input?.value?.trim() || '';
+  const options = ['<option value="">— Pilih Printer Windows —</option>'];
+  for (const name of printers) {
+    const selected = name === current ? 'selected' : '';
+    options.push(`<option value="${escapeHtml(name)}" ${selected}>${escapeHtml(name)}</option>`);
+  }
+  if (current && !printers.includes(current)) {
+    options.push(`<option value="${escapeHtml(current)}" selected>${escapeHtml(current)} (tersimpan)</option>`);
+  }
+  select.innerHTML = options.join('');
+}
+
 async function renderPengaturan() {
+  const desktopMode = isDesktopApp();
   const toko = (await getByKey('meta', 'toko'))?.value || { nama: 'Toko Saya', alamat: '', telp: '' };
   const logoRaw = (await getByKey('meta', 'tokoLogo'))?.value || '';
   const tokoLogo = typeof logoRaw === 'string' && logoRaw.startsWith('data:image/') ? logoRaw : '';
@@ -269,9 +379,19 @@ async function renderPengaturan() {
   const printerWidth = (await getByKey('meta', 'printerWidth'))?.value || '58';
   const drawerEnabled = (await getByKey('meta', 'drawerEnabled'))?.value ?? false;
   const printMethod = (await getByKey('meta', 'printMethod'))?.value || 'browser';
+  const printerName = (await getByKey('meta', 'printerName'))?.value || '';
   const resetStrukBulanan = (await getByKey('meta', 'resetStrukBulanan'))?.value ?? true;
   const metodeBayarAktif = (await getByKey('meta', 'metodeBayarAktif'))?.value || ['tunai', 'qris'];
   const backupStatus = await getBackupStatus();
+  let desktopBackupDir = '';
+  if (desktopMode) {
+    desktopBackupDir = (await getByKey('meta', 'desktopBackupDir'))?.value || '';
+    if (!desktopBackupDir) {
+      try {
+        desktopBackupDir = await getDefaultDesktopBackupDir();
+      } catch (_) {}
+    }
+  }
 
   const container = document.querySelector('[data-panel="pengaturan"]');
   container.innerHTML = `
@@ -391,10 +511,40 @@ async function renderPengaturan() {
                     </div>
                     <div>
                       <label>Metode Cetak</label>
-                      <select name="printMethod" style="width:100%;">
+                      <select name="printMethod" id="select-print-method" style="width:100%;">
                         <option value="browser" ${printMethod === 'browser' ? 'selected' : ''}>Browser (Windows)</option>
+                        <option value="tauri-escpos" ${printMethod === 'tauri-escpos' ? 'selected' : ''}>Desktop .exe Silent Print (ESC/POS Win32)</option>
                         <option value="escpos" ${printMethod === 'escpos' ? 'selected' : ''}>ESC/POS (Android Bluetooth)</option>
                       </select>
+                    </div>
+                  </div>
+
+                  <div id="desktop-printer-settings" style="display:${(desktopMode || printMethod === 'tauri-escpos') ? 'block' : 'none'}; margin-top:0.85rem; padding:0.75rem; border:1px solid var(--border); border-radius:8px; background:var(--surface-2, var(--bg-soft, transparent));">
+                    <div style="font-size:13px; font-weight:700; color:var(--text); margin-bottom:2px;">
+                      Printer Thermal Windows (Khusus Aplikasi .exe)
+                    </div>
+                    <div style="font-size:11.5px; color:var(--text-mute); margin-bottom:0.6rem;">
+                      ${desktopMode
+                        ? 'Cetak struk silent &amp; buka laci otomatis langsung lewat spooler Win32 tanpa dialog browser.'
+                        : 'Pengaturan ini aktif saat dibuka di aplikasi desktop (.exe). Di browser biasa akan otomatis fallback ke mode cetak browser.'}
+                    </div>
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.65rem;">
+                      <div>
+                        <label style="font-size:12px;">Daftar Printer Terinstal</label>
+                        <select id="select-windows-printer" style="width:100%;" ${desktopMode ? '' : 'disabled'}>
+                          <option value="">${desktopMode ? '— Pilih Printer Windows —' : 'Hanya di aplikasi .exe'}</option>
+                          ${printerName ? `<option value="${escapeHtml(printerName)}" selected>${escapeHtml(printerName)}</option>` : ''}
+                        </select>
+                      </div>
+                      <div>
+                        <label style="font-size:12px;">Nama Printer Thermal</label>
+                        <input type="text" name="printerName" id="input-windows-printer-name" value="${escapeHtml(printerName)}" placeholder="Contoh: EPSON TM-T82 Receipt" style="width:100%;">
+                      </div>
+                    </div>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:0.65rem;">
+                      <button type="button" class="secondary btn-sm" data-action-pengaturan="refresh-windows-printers" ${desktopMode ? '' : 'disabled'}>Refresh Printer</button>
+                      <button type="button" class="secondary btn-sm" data-action-pengaturan="test-print-desktop" ${desktopMode ? '' : 'disabled'}>Test Print</button>
+                      <button type="button" class="secondary btn-sm" data-action-pengaturan="test-drawer-desktop" ${desktopMode ? '' : 'disabled'}>Test Buka Laci</button>
                     </div>
                   </div>
 
@@ -470,6 +620,24 @@ async function renderPengaturan() {
                     <span class="badge badge-neutral">Simpan via Unduhan Browser</span>
                   `}
                 </div>
+
+                ${desktopMode ? `
+                <div class="backup-folder-box" style="border-style:solid; border-color:var(--accent, var(--border-strong));">
+                  <div style="flex:1; min-width:200px;">
+                    <div style="font-size:13px; font-weight:700; color:var(--text);">Auto-Backup Folder Lokal Desktop (.exe)</div>
+                    <div id="desktop-backup-dir-label" style="font-size:12px; color:var(--text-soft); margin-top:2px; word-break:break-all;">
+                      ${escapeHtml(desktopBackupDir || 'Belum dipilih')}
+                    </div>
+                    <div style="font-size:11.5px; color:var(--text-mute); margin-top:2px;">
+                      Menulis <code>${escapeHtml(buildAutobackupLabel())}</code> langsung tanpa izin browser (rolling 7 hari terakhir).
+                    </div>
+                  </div>
+                  <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    <button type="button" class="secondary btn-sm" data-action-pengaturan="pick-desktop-backup-dir">Pilih Folder Lokal</button>
+                    <button type="button" class="primary btn-sm" data-action-pengaturan="backup-desktop-now">Backup ke Folder Sekarang</button>
+                  </div>
+                </div>
+                ` : ''}
 
                 <p style="font-size:12.5px; margin-bottom:0.85rem; line-height:1.5;">
                   <strong>Backup:</strong> Simpan seluruh produk, penjualan, shift, kas, stok &amp; logo ke file JSON.<br>
@@ -570,6 +738,24 @@ async function renderPengaturan() {
     showToast('Identitas toko disimpan', 'success');
   };
 
+  const printMethodSelect = document.getElementById('select-print-method');
+  const desktopPrinterBox = document.getElementById('desktop-printer-settings');
+  if (printMethodSelect && desktopPrinterBox) {
+    printMethodSelect.addEventListener('change', () => {
+      desktopPrinterBox.style.display = (desktopMode || printMethodSelect.value === 'tauri-escpos') ? 'block' : 'none';
+    });
+  }
+  const winPrinterSelect = document.getElementById('select-windows-printer');
+  const winPrinterInput = document.getElementById('input-windows-printer-name');
+  if (winPrinterSelect && winPrinterInput) {
+    winPrinterSelect.addEventListener('change', () => {
+      if (winPrinterSelect.value) winPrinterInput.value = winPrinterSelect.value;
+    });
+  }
+  if (desktopMode) {
+    refreshWindowsPrinterDropdown().catch(() => {});
+  }
+
   document.getElementById('form-printer').onsubmit = async (e) => {
     e.preventDefault();
     const form = e.target;
@@ -577,6 +763,9 @@ async function renderPengaturan() {
     await put('meta', { key: 'printerWidth', value: form.printerWidth.value });
     await put('meta', { key: 'drawerEnabled', value: form.drawerEnabled.checked });
     await put('meta', { key: 'printMethod', value: form.printMethod.value });
+    if (form.printerName) {
+      await put('meta', { key: 'printerName', value: form.printerName.value.trim() });
+    }
     const sum = document.getElementById('meta-summary-printer');
     if (sum) sum.textContent = `${form.printerEnabled.checked ? 'Aktif' : 'Preview'} · ${form.printerWidth.value}mm · ${form.printMethod.value}`;
     showToast('Pengaturan printer disimpan', 'success');

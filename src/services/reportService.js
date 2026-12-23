@@ -1,5 +1,6 @@
 // reportService — orkestrasi laporan (ambil data, panggil core)
 import { openDB, getByKey, put } from '../data/db.js';
+import { invalidateCustomerCache } from './customerService.js';
 import {
   labaKotor,
   labaBersih,
@@ -183,4 +184,5 @@ export async function importDatabase(backup) {
     await put('meta', { key: 'backupDirHandle', value: existingFolderHandle });
   }
   await put('meta', { key: 'backupTerakhir', value: Date.now() });
+  invalidateCustomerCache();
 }
