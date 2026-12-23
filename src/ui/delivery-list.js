@@ -13,8 +13,10 @@ import { bindNumericInput, readNumericInput } from './numeric-input.js';
 import { showInvoiceModal } from './invoice-modal.js';
 import { parseImportPelanggan } from '../core/importPelanggan.js';
 import { importPelangganBulk } from '../services/customerService.js';
+import { listHeldOrders, deleteHeldOrder } from '../services/holdOrderService.js';
+import { formatJam } from './utils.js';
 
-let activeFilter = 'semua'; // 'semua' | 'belum_bayar' | 'diproses' | 'dikirim' | 'selesai'
+let activeFilter = 'semua'; // 'semua' | 'belum_bayar' | 'hold' | 'diproses' | 'dikirim' | 'selesai'
 let searchQuery = '';
 let cachedData = { pending: [], paid: [] };
 let inlineFeedback = null; // { type: 'ok' | 'error', text: string }
@@ -221,17 +223,80 @@ function renderCard(entry) {
   `;
 }
 
+function renderHeldCard(order) {
+  const dlv = order?.deliveryForm || null;
+  const hasDlv = Boolean(
+    dlv && (String(dlv.nama || '').trim() || String(dlv.alamat || '').trim() || Number(order.ongkir || dlv.ongkir || 0) > 0)
+  );
+  const items = Array.isArray(order.items) ? order.items : [];
+  const jam = order.tanggal ? formatJam(order.tanggal) : '-';
+
+  return `
+    <div data-hold-card="${escapeHtml(order.id)}" style="background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); box-shadow:var(--shadow); padding:14px 16px; display:flex; flex-direction:column; gap:10px;">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">
+        <div style="min-width:0;">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <strong style="font-size:15px; color:var(--text);">${escapeHtml(order.label || `Parkir #${order.seq || 1}`)}</strong>
+            <span style="display:inline-block; padding:2px 9px; border-radius:999px; font-size:11px; font-weight:700; background:var(--warn-soft); color:var(--warn-text); border:1px solid var(--warn-border);">
+              Parkir / Hold
+            </span>
+            ${hasDlv ? `<span style="display:inline-block; padding:2px 9px; border-radius:999px; font-size:11px; font-weight:700; background:var(--accent-soft); color:var(--accent-text); border:1px solid var(--accent-border);">Delivery</span>` : ''}
+          </div>
+          <div style="font-size:12px; color:var(--text-mute); margin-top:3px;">
+            Diparkir jam ${escapeHtml(jam)} &middot; ${Number(order.totalQty || 0)} item${order.kasir ? ` &middot; Kasir: ${escapeHtml(order.kasir)}` : ''}
+          </div>
+        </div>
+        <div style="text-align:right; flex-shrink:0;">
+          <div style="font-size:18px; font-weight:800; color:var(--accent-text);">${formatRupiah(order.totalNetto)}</div>
+          <div style="font-size:11px; color:var(--text-mute);">
+            ${Number(order.ongkir || 0) > 0 ? `Termasuk ongkir ${formatRupiah(order.ongkir)}` : (Number(order.diskonNota || 0) > 0 ? `Diskon ${formatRupiah(order.diskonNota)}` : 'Simpan sementara')}
+          </div>
+        </div>
+      </div>
+
+      <div style="padding:10px 12px; background:var(--surface-2); border:1px solid var(--border); border-radius:8px; font-size:13px; color:var(--text-soft);">
+        ${hasDlv && dlv.alamat ? `<div style="margin-bottom:4px; font-size:12px;"><strong style="color:var(--text);">Alamat:</strong> ${escapeHtml(dlv.alamat)}</div>` : ''}
+        <div style="font-size:12px;">
+          <strong style="color:var(--text);">Item (${items.length}):</strong> ${summarizeItems(items)}
+        </div>
+      </div>
+
+      <div style="display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap;">
+        <button type="button" class="secondary" data-dlv-action="delete-hold" data-id="${escapeHtml(order.id)}" style="padding:8px 14px; font-size:13px; color:var(--danger); border-color:var(--danger-border);">
+          Hapus
+        </button>
+        <button type="button" class="primary" data-dlv-action="resume-hold" data-id="${escapeHtml(order.id)}" style="padding:8px 16px; font-size:13px;">
+          Lanjutkan ke Kasir
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+function matchesHeldSearch(order, q) {
+  if (!q) return true;
+  const dlv = order?.deliveryForm || {};
+  const itemNames = Array.isArray(order?.items) ? order.items.map(it => it.nama).join(' ') : '';
+  const hay = [order?.label, dlv.nama, dlv.telepon, dlv.alamat, order?.kasir, itemNames]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  return hay.includes(q);
+}
+
 function renderListBody() {
   const host = document.getElementById('dlv-list-body');
   const tabsHost = document.getElementById('dlv-filter-tabs');
   if (!host || !tabsHost) return;
 
   const allEntries = getAllEntries();
+  const heldOrders = listHeldOrders();
   const counts = countByStatus(allEntries);
 
   const tabs = [
     { key: 'semua', label: 'Semua', count: counts.semua },
     { key: 'belum_bayar', label: 'Belum Bayar', count: counts.belum_bayar },
+    { key: 'hold', label: 'Parkir / Hold', count: heldOrders.length },
     { key: 'diproses', label: 'Diproses', count: counts.diproses },
     { key: 'dikirim', label: 'Dikirim', count: counts.dikirim },
     { key: 'selesai', label: 'Selesai', count: counts.selesai }
@@ -240,14 +305,29 @@ function renderListBody() {
   tabsHost.innerHTML = tabs.map(t => {
     const active = activeFilter === t.key;
     return `
-      <button type="button" data-dlv-filter="${t.key}" style="padding:7px 12px; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:6px; border:1px solid ${active ? 'var(--accent)' : 'var(--border)'}; background:${active ? 'var(--accent)' : 'var(--surface)'}; color:${active ? '#fff' : 'var(--text-soft)'};">
+      <button type="button" data-dlv-filter="${t.key}" style="padding:7px 12px; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:6px; border:1px solid ${active ? 'var(--accent)' : 'var(--border)'}; background:${active ? 'var(--accent)' : 'var(--surface)'}; color:${active ? 'var(--accent-fg)' : 'var(--text-soft)'};">
         <span>${t.label}</span>
-        <span style="padding:1px 6px; border-radius:999px; font-size:11px; background:${active ? 'rgba(255,255,255,0.22)' : 'var(--surface-2)'}; color:${active ? '#fff' : 'var(--text-soft)'};">${t.count}</span>
+        <span style="padding:1px 6px; border-radius:999px; font-size:11px; background:${active ? 'rgba(255,255,255,0.22)' : 'var(--surface-2)'}; color:${active ? 'var(--accent-fg)' : 'var(--text-soft)'};">${t.count}</span>
       </button>
     `;
   }).join('');
 
   const q = searchQuery.trim().toLowerCase();
+
+  if (activeFilter === 'hold') {
+    const filteredHold = heldOrders.filter(o => matchesHeldSearch(o, q));
+    if (filteredHold.length === 0) {
+      host.innerHTML = `
+        <div style="text-align:center; padding:3rem 1rem; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); color:var(--text-mute); font-size:14px;">
+          ${q ? `Tidak ada pesanan diparkir untuk pencarian "${escapeHtml(searchQuery)}".` : 'Belum ada pesanan yang diparkir. Klik tombol + di Kasir saat ada item di keranjang untuk menyimpan sementara.'}
+        </div>
+      `;
+      return;
+    }
+    host.innerHTML = `<div style="display:flex; flex-direction:column; gap:10px;">${filteredHold.map(renderHeldCard).join('')}</div>`;
+    return;
+  }
+
   const filtered = allEntries.filter(entry => {
     if (activeFilter !== 'semua' && entry.statusKey !== activeFilter) return false;
     return matchesSearch(entry, q);
@@ -637,7 +717,19 @@ export async function showDeliveryList() {
     const id = actionBtn.dataset.id;
 
     try {
-      if (action === 'invoice-pending') {
+      if (action === 'resume-hold') {
+        if (typeof window.resumeHeldOrder !== 'function') {
+          inlineFeedback = { type: 'error', text: 'Fungsi lanjutkan pesanan tidak tersedia.' };
+          renderFeedback();
+          return;
+        }
+        await window.resumeHeldOrder(id);
+      } else if (action === 'delete-hold') {
+        deleteHeldOrder(id);
+        inlineFeedback = { type: 'ok', text: 'Pesanan yang diparkir dihapus.' };
+        renderFeedback();
+        renderListBody();
+      } else if (action === 'invoice-pending') {
         const order = (await getPendingDelivery(id)) || cachedData.pending.find(o => o.id === id);
         if (!order) {
           inlineFeedback = { type: 'error', text: 'Order tidak ditemukan.' };

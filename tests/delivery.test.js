@@ -297,6 +297,8 @@ test('buildInvoiceData menormalisasi pending deliveryOrder', () => {
   const data = buildInvoiceData(pending, TOKO);
   assert.equal(data.noDokumen, 'DO-2612-0007');
   assert.equal(data.statusBayar, 'belum_bayar');
+  assert.equal(data.showLunasStamp, false);
+  assert.equal(data.paidAt, null);
   assert.equal(data.totalBruto, 70000);
   assert.equal(data.diskonNota, 5000);
   assert.equal(data.ongkir, 12000);
@@ -326,6 +328,8 @@ test('buildInvoiceData menormalisasi sale lunas', () => {
   const data = buildInvoiceData(sale, TOKO);
   assert.equal(data.noDokumen, 'TRX-2612-0010');
   assert.equal(data.statusBayar, 'lunas');
+  assert.equal(data.showLunasStamp, true);
+  assert.equal(data.paidAt, 1766457600000);
   assert.equal(data.totalNetto, 36000);
   assert.equal(data.kembalian, 14000);
   assert.equal(data.delivery.resi, 'RESI-01');
@@ -348,11 +352,44 @@ test('buildInvoiceData menormalisasi draft preview tanpa noStruk/noOrder/total',
   const data = buildInvoiceData(draft, TOKO);
   assert.equal(data.noDokumen, 'DRAFT');
   assert.equal(data.statusBayar, 'belum_bayar');
+  assert.equal(data.showLunasStamp, false);
+  assert.equal(data.paidAt, null);
   assert.equal(data.items[0].subtotal, 5500);
   assert.equal(data.items[1].subtotal, 8000);
   assert.equal(data.totalBruto, 13500);
   assert.equal(data.totalNetto, 22500);
   assert.equal(data.tanggal, null);
+});
+
+test('buildInvoiceData menampilkan stempel LUNAS dan memprioritaskan dilunasiPada untuk pelunasan pending delivery', () => {
+  const createdAt = 1766457600000;
+  const settledAt = 1766468100000;
+  const settled = {
+    noStruk: 'TRX-2612-0011',
+    noOrder: 'DO-2612-0007',
+    tanggal: createdAt,
+    dilunasiPada: settledAt,
+    statusBayar: 'lunas',
+    items: [{ nama: 'Minyak 2L', qty: 1, hargaJualSnapshot: 36000, subtotal: 36000 }],
+    pembayaran: [{ metode: 'transfer', jumlah: 36000 }]
+  };
+
+  const withSettledAt = buildInvoiceData(settled, TOKO);
+  assert.equal(withSettledAt.showLunasStamp, true);
+  assert.equal(withSettledAt.paidAt, settledAt);
+
+  // Fallback ke Date.now() jika tidak ada dilunasiPada maupun tanggal
+  const before = Date.now();
+  const withoutTs = buildInvoiceData({
+    noStruk: 'TRX-2612-0012',
+    statusBayar: 'lunas',
+    items: [],
+    pembayaran: [{ metode: 'tunai', jumlah: 10000 }]
+  }, TOKO);
+  const after = Date.now();
+  assert.equal(withoutTs.showLunasStamp, true);
+  assert.equal(typeof withoutTs.paidAt, 'number');
+  assert.ok(withoutTs.paidAt >= before && withoutTs.paidAt <= after);
 });
 
 // --- importPelanggan.js ---

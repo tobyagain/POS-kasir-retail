@@ -69,10 +69,14 @@ export function buildInvoiceData(record = {}, toko = {}) {
 
   const pembayaran = Array.isArray(safeRecord.pembayaran) ? safeRecord.pembayaran.map(p => ({ ...p })) : [];
   const kembalian = Number(safeRecord.kembalian || 0);
+  const showLunasStamp = statusBayar === 'lunas';
+  const paidAt = showLunasStamp ? (safeRecord.dilunasiPada || safeRecord.tanggal || Date.now()) : null;
 
   return {
     noDokumen,
     statusBayar,
+    showLunasStamp,
+    paidAt,
     tanggal: safeRecord.tanggal || null,
     kasir: safeRecord.kasir || '',
     toko: {
@@ -114,6 +118,75 @@ function formatTanggal(ts) {
     hour: '2-digit',
     minute: '2-digit'
   });
+}
+
+const BULAN_PENDEK = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+
+function formatStampTanggal(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '';
+  const tgl = String(d.getDate()).padStart(2, '0');
+  const bln = BULAN_PENDEK[d.getMonth()];
+  const thn = d.getFullYear();
+  const jam = String(d.getHours()).padStart(2, '0');
+  const mnt = String(d.getMinutes()).padStart(2, '0');
+  return `${tgl} ${bln} ${thn} · ${jam}:${mnt}`;
+}
+
+/**
+ * Gambar cap stempel tinta resmi "LUNAS" miring -14° pada canvas.
+ * Dipanggil HANYA ketika `invoiceData.showLunasStamp === true`.
+ */
+function drawLunasStamp(ctx, centerX, centerY, paidAt) {
+  const w = 176;
+  const h = 68;
+  const r = 8;
+  const inset = 5;
+  const dateLabel = formatStampTanggal(paidAt);
+
+  ctx.save();
+  ctx.translate(centerX, centerY);
+  ctx.rotate((-14 * Math.PI) / 180);
+
+  // Outer rounded rect + subtle emerald ink tint
+  drawRoundedRect(ctx, -w / 2, -h / 2, w, h, r);
+  ctx.fillStyle = 'rgba(5, 150, 105, 0.08)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(5, 150, 105, 0.78)';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // Inner border inset 5px
+  drawRoundedRect(ctx, -w / 2 + inset, -h / 2 + inset, w - inset * 2, h - inset * 2, Math.max(2, r - 4));
+  ctx.strokeStyle = 'rgba(5, 150, 105, 0.55)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  // Teks utama "L U N A S"
+  ctx.fillStyle = 'rgba(5, 150, 105, 0.82)';
+  ctx.font = `900 28px ${FONT_FAMILY}`;
+  ctx.fillText('L U N A S', 0, dateLabel ? -9 : 1);
+
+  if (dateLabel) {
+    // Garis tipis horizontal di bawah LUNAS
+    ctx.strokeStyle = 'rgba(5, 150, 105, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(-w / 2 + 20, 7);
+    ctx.lineTo(w / 2 - 20, 7);
+    ctx.stroke();
+
+    // Tanggal/jam pelunasan
+    ctx.fillStyle = 'rgba(5, 150, 105, 0.78)';
+    ctx.font = `700 10px ${FONT_FAMILY}`;
+    ctx.fillText(dateLabel, 0, 18);
+  }
+
+  ctx.restore();
 }
 
 function capitalize(str) {
@@ -545,6 +618,7 @@ export function renderInvoiceCanvas(invoiceData) {
   cy += 14;
 
   // Ringkasan
+  const summaryStartY = cy;
   const drawSummaryRow = (label, value, color = COLORS.textSecondary) => {
     ctx.fillStyle = COLORS.textMuted;
     ctx.font = `500 13px ${FONT_FAMILY}`;
@@ -584,6 +658,7 @@ export function renderInvoiceCanvas(invoiceData) {
   ctx.font = `800 22px ${FONT_FAMILY}`;
   ctx.fillText(formatRupiah(invoiceData.totalNetto), LOGICAL_WIDTH - PADDING, cy);
   ctx.textAlign = 'left';
+  const summaryEndY = cy + 28;
   cy += 34 + 22;
 
   // Footer box (Pembayaran / Rekening Transfer)
@@ -657,6 +732,17 @@ export function renderInvoiceCanvas(invoiceData) {
   ctx.font = `500 12.5px ${FONT_FAMILY}`;
   ctx.fillText('Terima kasih telah berbelanja!', LOGICAL_WIDTH / 2, cy);
   ctx.textAlign = 'left';
+
+  // Stempel tinta resmi "LUNAS" (HANYA untuk invoice yang sudah lunas)
+  if (invoiceData.showLunasStamp === true) {
+    const minStampX = PADDING + 95;
+    const maxStampX = LOGICAL_WIDTH - PADDING - 95;
+    const stampCenterX = Math.max(minStampX, Math.min(maxStampX, 285));
+    const minStampY = 62;
+    const maxStampY = logicalHeight - 62;
+    const stampCenterY = Math.max(minStampY, Math.min(maxStampY, (summaryStartY + summaryEndY) / 2));
+    drawLunasStamp(ctx, stampCenterX, stampCenterY, invoiceData.paidAt);
+  }
 
   return canvas;
 }

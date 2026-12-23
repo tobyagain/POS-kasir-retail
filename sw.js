@@ -1,5 +1,5 @@
 // Service Worker — cache offline
-const CACHE_NAME = 'pos-retail-v20261223-11';
+const CACHE_NAME = 'pos-retail-v20261223-12';
 
 // Detect base path (GitHub Pages = /repo-name/, localhost = /)
 const BASE = self.location.pathname.replace(/\/sw\.js$/, '/');
@@ -20,11 +20,13 @@ const ASSETS = [
   `${BASE}src/core/shift.js`,
   `${BASE}src/core/reports.js`,
   `${BASE}src/core/receipt.js`,
+  `${BASE}src/core/holdOrder.js`,
   `${BASE}src/services/productService.js`,
   `${BASE}src/services/purchaseService.js`,
   `${BASE}src/services/saleService.js`,
   `${BASE}src/services/customerService.js`,
   `${BASE}src/services/deliveryOrderService.js`,
+  `${BASE}src/services/holdOrderService.js`,
   `${BASE}src/services/shiftService.js`,
   `${BASE}src/services/cashflowService.js`,
   `${BASE}src/services/stockService.js`,
@@ -51,6 +53,7 @@ const ASSETS = [
   `${BASE}src/ui/customer-delivery-modal.js`,
   `${BASE}src/ui/checkout-modal.js`,
   `${BASE}src/ui/item-edit-modal.js`,
+  `${BASE}src/ui/hold-orders-modal.js`,
   `${BASE}src/ui/delivery-list.js`,
   `${BASE}src/ui/keyboardShortcuts.js`,
   `${BASE}src/ui/numeric-input.js`,

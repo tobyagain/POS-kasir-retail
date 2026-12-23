@@ -3313,6 +3313,7 @@ kbd.kbd-key {
 }
 
 .kasir-olsera-icon-btn {
+  position: relative;
   width: 34px;
   height: 34px;
   flex-shrink: 0;
@@ -3419,6 +3420,208 @@ kbd.kbd-key {
   align-items: center;
   justify-content: center;
   cursor: pointer;
+}
+
+.kasir-icon-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #d97706;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  border: 2px solid var(--surface);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.kasir-held-bar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--warn-soft);
+  border-bottom: 1px solid var(--warn-border);
+  color: var(--warn-text);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.kasir-held-bar-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kasir-held-bar-btn {
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--warn-border);
+  background: var(--surface);
+  color: var(--warn-text);
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.kasir-held-bar-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+
+/* Modal Pesanan Diparkir (Hold Orders) */
+.pos-modal--hold {
+  max-width: 560px;
+}
+
+.hom-body {
+  max-height: 62vh;
+  overflow-y: auto;
+}
+
+.hom-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hom-count-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-mute);
+}
+
+.hom-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 10px;
+  padding: 2.25rem 1.25rem;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px dashed var(--border-strong);
+  color: var(--text-mute);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.hom-empty p {
+  margin: 0;
+  max-width: 380px;
+}
+
+.hom-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.hom-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.hom-card-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.hom-card-label {
+  font-size: 14.5px;
+  color: var(--text);
+}
+
+.hom-badge-dlv {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border: 1px solid var(--accent-border);
+}
+
+.hom-card-time {
+  font-size: 11.5px;
+  color: var(--text-mute);
+}
+
+.hom-card-total {
+  flex-shrink: 0;
+  font-size: 15.5px;
+  font-weight: 800;
+  color: var(--accent-text);
+  white-space: nowrap;
+}
+
+.hom-card-items {
+  font-size: 12.5px;
+  color: var(--text-soft);
+  line-height: 1.4;
+}
+
+.hom-card-meta {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-mute);
+}
+
+.hom-card-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.hom-btn-delete {
+  padding: 6px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger-text);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.hom-btn-delete:hover {
+  border-color: var(--danger);
+}
+
+.hom-btn-resume {
+  padding: 6px 14px;
+  font-size: 12.5px;
 }
 
 /* Header Tabel Gelap Kontras */
