@@ -1,5 +1,5 @@
 // Service Worker — cache offline
-const CACHE_NAME = 'pos-retail-v20261223-4';
+const CACHE_NAME = 'pos-retail-v20261223-5';
 
 // Detect base path (GitHub Pages = /repo-name/, localhost = /)
 const BASE = self.location.pathname.replace(/\/sw\.js$/, '/');
@@ -50,6 +50,7 @@ const ASSETS = [
   `${BASE}src/ui/invoice-modal.js`,
   `${BASE}src/ui/customer-delivery-modal.js`,
   `${BASE}src/ui/checkout-modal.js`,
+  `${BASE}src/ui/item-edit-modal.js`,
   `${BASE}src/ui/delivery-list.js`,
   `${BASE}src/ui/keyboardShortcuts.js`,
   `${BASE}src/ui/numeric-input.js`,

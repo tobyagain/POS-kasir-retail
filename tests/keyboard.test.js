@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { matchKey, registerShortcut, clearShortcuts, shortcutHandler } from '../src/ui/keyboardShortcuts.js';
+import { matchKey, registerShortcut, clearShortcuts, shortcutHandler, DESKTOP_POS_SHORTCUTS } from '../src/ui/keyboardShortcuts.js';
 import { validateCheckout, hitungKembalianTunai, nextCounterSeq, resolveCheckoutPayments } from '../src/core/checkout.js';
 import { _format, readNumericInput } from '../src/ui/numeric-input.js';
 import { escapeHtml, parseDateInputLocal } from '../src/ui/utils.js';
@@ -33,6 +33,48 @@ test('matchKey normalisasi', () => {
   assert.equal(matchKey(fakeEvent('H', { alt: true })), 'alt+h');
   assert.equal(matchKey(fakeEvent('P', { alt: true })), 'alt+p');
   assert.equal(matchKey(fakeEvent('R', { alt: true })), 'alt+r');
+  assert.equal(matchKey(fakeEvent('F8', { shift: true })), 'shift+f8');
+  assert.equal(matchKey(fakeEvent('F3')), 'f3');
+  assert.equal(matchKey(fakeEvent('F11')), 'f11');
+  assert.equal(matchKey(fakeEvent('F12')), 'f12');
+  assert.equal(matchKey(fakeEvent('F', { ctrl: true })), 'ctrl+f');
+  assert.equal(matchKey(fakeEvent('D', { ctrl: true })), 'ctrl+d');
+  assert.equal(matchKey(fakeEvent('L', { ctrl: true })), 'ctrl+l');
+  assert.equal(matchKey(fakeEvent('N', { ctrl: true })), 'ctrl+n');
+  assert.equal(matchKey(fakeEvent('P', { ctrl: true })), 'ctrl+p');
+  assert.equal(matchKey(fakeEvent('S', { ctrl: true })), 'ctrl+s');
+});
+
+test('desktop POS shortcuts preventDefault untuk Shift+F8 & Ctrl+... di dalam input', () => {
+  clearShortcuts();
+  let hits = [];
+  registerShortcut('shift+f8', () => { hits.push('shift+f8'); }, { allowInInput: true });
+  registerShortcut('ctrl+d', () => { hits.push('ctrl+d'); }, { allowInInput: true });
+  registerShortcut('f3', () => { hits.push('f3'); }, { allowInInput: true });
+  registerShortcut('f11', () => { hits.push('f11'); }, { allowInInput: true });
+  registerShortcut('f12', () => { hits.push('f12'); }, { allowInInput: true });
+
+  const inputTarget = { tagName: 'INPUT' };
+  const e1 = fakeEvent('F8', { shift: true, target: inputTarget });
+  const e2 = fakeEvent('d', { ctrl: true, target: inputTarget });
+  const e3 = fakeEvent('F3', { target: inputTarget });
+  const e4 = fakeEvent('F11', { target: inputTarget });
+  const e5 = fakeEvent('F12', { target: inputTarget });
+
+  assert.equal(shortcutHandler(e1), true);
+  assert.equal(shortcutHandler(e2), true);
+  assert.equal(shortcutHandler(e3), true);
+  assert.equal(shortcutHandler(e4), true);
+  assert.equal(shortcutHandler(e5), true);
+  assert.equal(e1._prevented, true);
+  assert.equal(e2._prevented, true);
+  assert.equal(e3._prevented, true);
+  assert.equal(e4._prevented, true);
+  assert.equal(e5._prevented, true);
+  assert.deepEqual(hits, ['shift+f8', 'ctrl+d', 'f3', 'f11', 'f12']);
+  assert.ok(DESKTOP_POS_SHORTCUTS.includes('shift+f8'));
+  assert.ok(DESKTOP_POS_SHORTCUTS.includes('ctrl+p'));
+  assert.ok(DESKTOP_POS_SHORTCUTS.includes('f12'));
 });
 
 test('shortcut dieksekusi & preventDefault', () => {

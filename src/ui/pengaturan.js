@@ -77,6 +77,25 @@ function bindPengaturanDelegation() {
       syncThemeCardsUI(meta.id);
       showToast(`Tema "${meta.name}" diterapkan`, 'success');
     }
+    if (action === 'select-cart-side') {
+      const side = value === 'right' ? 'right' : 'left';
+      try {
+        localStorage.setItem('pos_kasir_cart_side', side);
+      } catch {}
+      document.querySelectorAll('[data-action-pengaturan="select-cart-side"]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.value === side);
+      });
+      const kasirRoot = document.getElementById('kasir-root');
+      if (kasirRoot) {
+        kasirRoot.classList.toggle('kasir-layout--cart-right', side === 'right');
+      }
+      showToast(
+        side === 'left'
+          ? 'Posisi keranjang kasir: Kiri (ala OlseraPOS)'
+          : 'Posisi keranjang kasir: Kanan',
+        'success'
+      );
+    }
     if (action === 'upload-logo') {
       document.getElementById('input-logo-toko')?.click();
     }
@@ -382,6 +401,13 @@ async function renderPengaturan() {
   const printerName = (await getByKey('meta', 'printerName'))?.value || '';
   const resetStrukBulanan = (await getByKey('meta', 'resetStrukBulanan'))?.value ?? true;
   const metodeBayarAktif = (await getByKey('meta', 'metodeBayarAktif'))?.value || ['tunai', 'qris'];
+  const cartSide = (() => {
+    try {
+      return localStorage.getItem('pos_kasir_cart_side') === 'right' ? 'right' : 'left';
+    } catch {
+      return 'left';
+    }
+  })();
   const backupStatus = await getBackupStatus();
   let desktopBackupDir = '';
   if (desktopMode) {
@@ -474,6 +500,17 @@ async function renderPengaturan() {
                       <div class="theme-card-tag">${escapeHtml(t.tag)}</div>
                     </button>
                   `).join('')}
+                </div>
+
+                <div class="pref-row">
+                  <div>
+                    <div class="switch-title">Posisi Keranjang Kasir</div>
+                    <div class="switch-desc">Default kiri ala OlseraPOS Windows, atau pindahkan ke kanan sesuai kebiasaan kasir.</div>
+                  </div>
+                  <div class="pref-segmented" role="group" aria-label="Posisi Keranjang Kasir">
+                    <button type="button" class="pref-seg-btn ${cartSide === 'left' ? 'active' : ''}" data-action-pengaturan="select-cart-side" data-value="left">Kiri (ala OlseraPOS)</button>
+                    <button type="button" class="pref-seg-btn ${cartSide === 'right' ? 'active' : ''}" data-action-pengaturan="select-cart-side" data-value="right">Kanan</button>
+                  </div>
                 </div>
               </div>
             </div>

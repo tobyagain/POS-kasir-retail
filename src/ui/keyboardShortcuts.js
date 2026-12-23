@@ -8,8 +8,15 @@ export function isTypingTarget(el = document.activeElement) {
   return isFormEl(el);
 }
 
-// Normalisasi event jadi key string: 'ctrl+enter', 'alt+1', 'f6', 'delete', ...
+// Daftar combo desktop POS utama yang didukung penuh (bebas bentrok di aplikasi Desktop .exe)
+export const DESKTOP_POS_SHORTCUTS = [
+  'f1', 'f2', 'f3', 'f4', 'f6', 'f7', 'f8', 'shift+f8', 'f9', 'f10', 'f11', 'f12',
+  'ctrl+f', 'ctrl+k', 'ctrl+d', 'ctrl+l', 'ctrl+h', 'ctrl+n', 'ctrl+p', 'ctrl+s', 'ctrl+enter',
+];
+
+// Normalisasi event jadi key string: 'ctrl+enter', 'alt+1', 'shift+f8', 'f6', 'delete', ...
 export function matchKey(e) {
+  if (!e || typeof e.key !== 'string') return '';
   const parts = [];
   if (e.ctrlKey) parts.push('ctrl');
   if (e.altKey) parts.push('alt');
@@ -59,7 +66,7 @@ export function shortcutHandler(e) {
     if (typing && !allowInInput && !hasModifier(key)) continue;
 
     const result = entry.handler(e);
-    if (result !== false) e.preventDefault();
+    if (result !== false && typeof e.preventDefault === 'function') e.preventDefault();
     return true;
   }
   return false;

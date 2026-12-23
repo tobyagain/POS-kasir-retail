@@ -258,7 +258,7 @@ export function openCheckoutModal({
           <div class="pos-modal-foot-right">
             ${isDelivery ? `<button type="button" class="secondary" data-cm-close>Batal</button>` : ''}
             <button type="button" class="primary cm-btn-submit" id="cm-btn-submit" data-cm-action="submit">
-              BAYAR &amp; SELESAI <span class="shortcut-hint shortcut-hint--invert">Ctrl+Enter</span>
+              BAYAR &amp; SELESAI <span class="shortcut-hint shortcut-hint--invert">F12 / Ctrl+Enter</span>
             </button>
           </div>
         </div>
@@ -680,7 +680,7 @@ export function openCheckoutModal({
               Download PNG
             </button>
             <button type="button" class="secondary" data-cm-action="print-receipt">
-              Cetak Struk <span class="shortcut-hint">F10</span>
+              Cetak Struk <span class="shortcut-hint">F10 / Ctrl+P</span>
             </button>
             <button type="button" class="secondary" id="cm-btn-new-trx" data-cm-close>
               Transaksi Baru <span class="shortcut-hint">Enter / Esc</span>
@@ -690,7 +690,7 @@ export function openCheckoutModal({
               Invoice PNG
             </button>
             <button type="button" class="secondary" id="cm-btn-print" data-cm-action="print-receipt">
-              Cetak Struk <span class="shortcut-hint">F10</span>
+              Cetak Struk <span class="shortcut-hint">F10 / Ctrl+P</span>
             </button>
             <button type="button" class="primary" id="cm-btn-new-trx" data-cm-close style="flex:1 1 200px;">
               Transaksi Baru <span class="shortcut-hint shortcut-hint--invert">Enter / Esc</span>
@@ -791,7 +791,7 @@ export function openCheckoutModal({
         closeModal();
         return;
       }
-      if (e.key === 'F10') {
+      if (e.key === 'F10' || (e.ctrlKey && e.key.toLowerCase() === 'p')) {
         e.preventDefault();
         e.stopImmediatePropagation();
         handlePrintReceipt();
@@ -813,7 +813,7 @@ export function openCheckoutModal({
       e.preventDefault();
       e.stopImmediatePropagation();
       closeModal();
-    } else if (e.ctrlKey && e.key === 'Enter') {
+    } else if (e.key === 'F12' || (e.ctrlKey && e.key === 'Enter')) {
       e.preventDefault();
       e.stopImmediatePropagation();
       submitCheckout();

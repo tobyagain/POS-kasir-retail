@@ -1033,15 +1033,27 @@ tfoot td {
   border-bottom: none;
 }
 
-/* ===== Kasir Workspace ===== */
+/* ===== Kasir Workspace (Default: Keranjang KIRI | Katalog KANAN ala OlseraPOS Windows) ===== */
 .kasir-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 420px;
+  grid-template-columns: 420px minmax(0, 1fr);
   gap: 12px;
   flex: 1;
   min-width: 0;
   max-width: 100%;
   min-height: 0;
+}
+
+.kasir-layout--cart-right {
+  grid-template-columns: minmax(0, 1fr) 420px;
+}
+
+.kasir-layout--cart-right .kasir-cart-col {
+  order: 2;
+}
+
+.kasir-layout--cart-right .kasir-catalog-col {
+  order: 1;
 }
 
 .kasir-col {
@@ -1193,9 +1205,127 @@ tfoot td {
 
 .produk-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(165px, 1fr));
   gap: 8px;
   align-content: start;
+}
+
+.kasir-shortcut-bar {
+  font-size: 11px;
+  color: var(--text-mute);
+  margin-top: 7px;
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.view-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface-2);
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.view-toggle-btn {
+  width: 34px;
+  height: 32px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-soft);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+
+.view-toggle-btn:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.view-toggle-btn.active {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.produk-list-wrap {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.produk-list-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--surface);
+  font-size: 13px;
+}
+
+.produk-list-table th {
+  padding: 7px 10px;
+  font-size: 11px;
+  background: var(--surface-2);
+  color: var(--text-soft);
+  border-bottom: 1.5px solid var(--border);
+  position: sticky;
+  top: -12px;
+  z-index: 2;
+}
+
+.produk-list-row {
+  cursor: pointer;
+  transition: background 0.08s;
+}
+
+.produk-list-row td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.produk-list-row:hover td {
+  background: var(--accent-soft);
+}
+
+.produk-list-row.produk-row-active td {
+  background: var(--accent-soft) !important;
+  box-shadow: inset 0 1px 0 var(--accent), inset 0 -1px 0 var(--accent);
+}
+
+.produk-list-name {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.produk-list-name > div {
+  line-height: 1.25;
+}
+
+.produk-list-name .produk-card-code {
+  display: inline-block;
+  margin-top: 2px;
+  max-width: 140px;
+}
+
+.produk-list-cat {
+  font-size: 12px;
+  color: var(--text-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 140px;
+}
+
+.produk-list-price {
+  font-weight: 800;
+  color: var(--accent-text);
+  white-space: nowrap;
 }
 
 .produk-card {
@@ -1701,7 +1831,10 @@ tfoot td {
 /* Responsive layouts */
 @media (max-width: 1080px) {
   .kasir-layout {
-    grid-template-columns: minmax(0, 1fr) 365px;
+    grid-template-columns: 370px minmax(0, 1fr);
+  }
+  .kasir-layout--cart-right {
+    grid-template-columns: minmax(0, 1fr) 370px;
   }
 }
 
@@ -1721,8 +1854,15 @@ tfoot td {
   .tab-panel.active { overflow: visible; }
   .page-shell { overflow: visible; }
   .page-scroll { overflow-y: visible; padding-right: 0; }
-  .kasir-layout {
+  .kasir-layout,
+  .kasir-layout--cart-right {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .kasir-catalog-col {
+    order: 1 !important;
+  }
+  .kasir-cart-col {
+    order: 2 !important;
   }
   .sidebar,
   .sidebar.expanded {
@@ -2162,12 +2302,53 @@ kbd.kbd-key {
   vertical-align: middle;
 }
 
+.kasir-cart-tip {
+  font-size: 11px;
+  color: var(--text-mute);
+  white-space: nowrap;
+}
+
+.kasir-item-info {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 3px 5px;
+  margin: -3px -5px;
+  border-radius: 6px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.1s;
+}
+
+.kasir-item-info:hover {
+  background: var(--surface-3);
+}
+
 .kasir-item-name {
   font-weight: 600;
   color: var(--text);
-  margin-bottom: 3px;
+  margin-bottom: 2px;
   font-size: 13px;
   line-height: 1.25;
+}
+
+.kasir-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--text-mute);
+}
+
+.kasir-item-disc {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--warn-soft);
+  color: var(--warn-text);
+  border: 1px solid var(--warn-border);
 }
 
 .kasir-unit-price {
@@ -2937,6 +3118,126 @@ kbd.kbd-key {
   .cm-done-foot button {
     flex: 1 1 auto;
   }
+}
+
+.pos-modal--item-edit {
+  max-width: 440px;
+}
+
+.iem-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.iem-field label {
+  margin-bottom: 5px;
+}
+
+.iem-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.iem-qty-row {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) 48px;
+  gap: 8px;
+  align-items: center;
+}
+
+.iem-qty-btn {
+  height: 44px;
+  padding: 0;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.iem-qty-input {
+  width: 100%;
+  height: 44px;
+  text-align: center;
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.iem-input {
+  width: 100%;
+  text-align: right;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.iem-subtotal-box {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 13px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+}
+
+.iem-subtotal-label {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--accent-text);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.iem-subtotal-val {
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--accent-text);
+}
+
+.pref-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.pref-segmented {
+  display: inline-flex;
+  padding: 3px;
+  gap: 3px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+}
+
+.pref-seg-btn {
+  padding: 6px 11px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s, color 0.12s;
+}
+
+.pref-seg-btn:hover {
+  color: var(--text);
+}
+
+.pref-seg-btn.active {
+  background: var(--accent);
+  color: var(--accent-fg);
 }
 
 /* Scrollbar halus */
