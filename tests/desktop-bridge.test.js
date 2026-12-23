@@ -77,7 +77,7 @@ describe('Tauri v2 configuration & icons integrity', () => {
 
     assert.equal(conf.$schema, 'https://schema.tauri.app/config/2');
     assert.equal(conf.productName, 'POS Retail UMKM');
-    assert.equal(conf.version, '1.0.2');
+    assert.equal(conf.version, '1.0.3');
     assert.equal(conf.identifier, 'id.umkm.posretail');
     assert.equal(conf.build.beforeBuildCommand, 'node scripts/prepare-tauri-dist.mjs');
     assert.equal(conf.build.frontendDist, '../dist-tauri');
@@ -139,5 +139,25 @@ describe('Tauri v2 configuration & icons integrity', () => {
       assert.deepEqual(Array.from(pngBuf.subarray(0, 8)), pngSig, `Invalid PNG header: ${file}`);
       assert.equal(pngBuf[25], 6, `PNG should be RGBA (colorType 6): ${file}`);
     }
+  });
+});
+
+describe('PWA offline cache completeness (sw.js)', () => {
+  it('every JS file under src/ is registered in sw.js ASSETS', () => {
+    const swText = fs.readFileSync(path.join(ROOT_DIR, 'sw.js'), 'utf8');
+    const srcFiles = [];
+    const walk = (dir) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (entry.name.endsWith('.js')) {
+          srcFiles.push(path.relative(ROOT_DIR, full).replace(/\\/g, '/'));
+        }
+      }
+    };
+    walk(path.join(ROOT_DIR, 'src'));
+
+    const missing = srcFiles.filter((rel) => !swText.includes(`\${BASE}${rel}`));
+    assert.deepEqual(missing, [], `Missing from sw.js ASSETS: ${missing.join(', ')}`);
   });
 });

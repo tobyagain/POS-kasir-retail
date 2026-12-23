@@ -1375,11 +1375,19 @@ function tambahKeKeranjangDanRefocus(produk) {
   }
 }
 
+function recalcCartItem(item) {
+  const gross = item.qty * item.hargaJualSnapshot;
+  if (Number(item.diskonItem || 0) > gross) {
+    item.diskonItem = gross;
+  }
+  item.subtotal = Math.max(0, gross - Number(item.diskonItem || 0));
+}
+
 function tambahKeKeranjang(produk) {
   const existing = keranjang.find(it => it.produkId === produk.id);
   if (existing) {
     existing.qty++;
-    existing.subtotal = existing.qty * existing.hargaJualSnapshot - existing.diskonItem;
+    recalcCartItem(existing);
   } else {
     if ((produk.stok || 0) <= 0) {
       showToast(`Stok sistem "${produk.nama}" 0 — pastikan barang fisik tersedia`, 'warn');
@@ -1406,7 +1414,7 @@ function ubahQty(index, delta) {
   if (it.qty <= 0) {
     keranjang.splice(index, 1);
   } else {
-    it.subtotal = it.qty * it.hargaJualSnapshot - it.diskonItem;
+    recalcCartItem(it);
   }
   renderKeranjang();
 }
@@ -1479,6 +1487,18 @@ function renderKeranjang() {
 
     container.querySelectorAll('input[data-qty-index]').forEach((input) => {
       const idx = Number(input.dataset.qtyIndex);
+      const syncInlineQtyRow = (item) => {
+        recalcCartItem(item);
+        const row = input.closest('[data-cart-row]');
+        const totalCell = row?.querySelector('[data-total-item]');
+        if (totalCell) totalCell.textContent = formatRupiah(item.subtotal);
+        const subQty = row?.querySelector('.koi-sub > span:first-child');
+        if (subQty) subQty.textContent = `${item.qty} \u00d7 ${formatHargaRingkas(item.hargaJualSnapshot)}`;
+        const discSpan = row?.querySelector('.kasir-item-disc');
+        if (discSpan) discSpan.textContent = `-${formatRupiah(item.diskonItem)}`;
+        hitungTotal();
+      };
+
       const commitQty = () => {
         const item = keranjang[idx];
         if (!item) return;
@@ -1488,14 +1508,8 @@ function renderKeranjang() {
           return;
         }
         item.qty = val;
-        item.subtotal = Math.max(0, item.qty * item.hargaJualSnapshot - item.diskonItem);
         input.value = String(item.qty);
-        const row = input.closest('[data-cart-row]');
-        const totalCell = row?.querySelector('[data-total-item]');
-        if (totalCell) totalCell.textContent = formatRupiah(item.subtotal);
-        const subQty = row?.querySelector('.koi-sub > span:first-child');
-        if (subQty) subQty.textContent = `${item.qty} \u00d7 ${formatHargaRingkas(item.hargaJualSnapshot)}`;
-        hitungTotal();
+        syncInlineQtyRow(item);
       };
 
       input.addEventListener('focus', () => {
@@ -1516,13 +1530,7 @@ function renderKeranjang() {
         const val = parseInt(raw, 10);
         if (!Number.isSafeInteger(val) || val < 1) return;
         item.qty = val;
-        item.subtotal = Math.max(0, item.qty * item.hargaJualSnapshot - item.diskonItem);
-        const row = input.closest('[data-cart-row]');
-        const totalCell = row?.querySelector('[data-total-item]');
-        if (totalCell) totalCell.textContent = formatRupiah(item.subtotal);
-        const subQty = row?.querySelector('.koi-sub > span:first-child');
-        if (subQty) subQty.textContent = `${item.qty} \u00d7 ${formatHargaRingkas(item.hargaJualSnapshot)}`;
-        hitungTotal();
+        syncInlineQtyRow(item);
       });
 
       input.addEventListener('keydown', (e) => {
@@ -1631,8 +1639,15 @@ function initKasirShortcuts() {
   kasirShortcutReady = true;
   const T = 'kasir';
 
+  const isKasirMainView = () => Boolean(document.getElementById('kasir-root'));
+
   const guardModal = (fn) => () => {
     if (isAnyModalOpen()) return false;
+    return fn();
+  };
+
+  const guardKasirMain = (fn) => () => {
+    if (isAnyModalOpen() || !isKasirMainView()) return false;
     return fn();
   };
 
@@ -1641,45 +1656,31 @@ function initKasirShortcuts() {
   // =========================================================
 
   // F1: Fokus ke Daftar Item Pesanan (↑↓ pilih, Enter edit, Delete hapus)
-  registerShortcut('f1', guardModal(() => {
-    if (!document.getElementById('kasir-root')) return false;
-    return focusCartItems();
-  }), { tab: T, allowInInput: true });
+  registerShortcut('f1', guardKasirMain(() => focusCartItems()), { tab: T, allowInInput: true });
 
   // F2 / Ctrl+A (di luar input): Fokus ke Daftar Produk (↑↓ pilih, Enter tambah)
-  registerShortcut('f2', guardModal(() => {
-    if (!document.getElementById('kasir-root')) return false;
-    return focusProductList();
-  }), { tab: T, allowInInput: true });
-  registerShortcut('ctrl+a', guardModal(() => {
-    if (!document.getElementById('kasir-root')) return false;
-    return focusProductList();
-  }), { tab: T, onlyOutsideInput: true });
+  registerShortcut('f2', guardKasirMain(() => focusProductList()), { tab: T, allowInInput: true });
+  registerShortcut('ctrl+a', guardKasirMain(() => focusProductList()), { tab: T, onlyOutsideInput: true });
 
   // F3: Buka/Tutup Daftar Pelanggan (toggle tutup ditangani di customer-delivery-modal.js)
-  registerShortcut('f3', guardModal(() => {
-    if (!document.getElementById('kasir-root')) return false;
+  registerShortcut('f3', guardKasirMain(() => {
     openDeliveryModal();
   }), { tab: T, allowInInput: true });
 
   // F4 / F5 / Ctrl+B / Ctrl+F: Fokus Search Product / Scan Barcode
-  const focusSearchOrScan = guardModal(() => {
-    if (!document.getElementById('kasir-root')) return false;
-    return focusElement('#input-search-produk');
-  });
+  const focusSearchOrScan = guardKasirMain(() => focusElement('#input-search-produk'));
   registerShortcut('f4', focusSearchOrScan, { tab: T, allowInInput: true });
   registerShortcut('f5', focusSearchOrScan, { tab: T, allowInInput: true });
   registerShortcut('ctrl+b', focusSearchOrScan, { tab: T, allowInInput: true });
   registerShortcut('ctrl+f', focusSearchOrScan, { tab: T, allowInInput: true });
 
   // Ctrl+P / F10 / Alt+R: Cetak / Cetak Ulang Struk
-  registerShortcut('ctrl+p', guardModal(() => cetakUlang()), { tab: T, allowInInput: true });
-  registerShortcut('f10', guardModal(() => cetakUlang()), { tab: T, allowInInput: true });
-  registerShortcut('alt+r', guardModal(() => cetakUlang()), { tab: T, allowInInput: true });
+  registerShortcut('ctrl+p', guardKasirMain(() => cetakUlang()), { tab: T, allowInInput: true });
+  registerShortcut('f10', guardKasirMain(() => cetakUlang()), { tab: T, allowInInput: true });
+  registerShortcut('alt+r', guardKasirMain(() => cetakUlang()), { tab: T, allowInInput: true });
 
   // Ctrl+Z (di luar input): Lakukan Pembayaran
-  registerShortcut('ctrl+z', guardModal(() => {
-    if (!document.getElementById('kasir-root')) return false;
+  registerShortcut('ctrl+z', guardKasirMain(() => {
     openCheckout();
   }), { tab: T, onlyOutsideInput: true });
 
@@ -1688,8 +1689,7 @@ function initKasirShortcuts() {
   // =========================================================
 
   // Ctrl+D / Alt+D / Alt+C: alias cepat buka Pelanggan & Delivery
-  const triggerCustomerModal = guardModal(() => {
-    if (!document.getElementById('kasir-root')) return false;
+  const triggerCustomerModal = guardKasirMain(() => {
     openDeliveryModal();
   });
   registerShortcut('ctrl+d', triggerCustomerModal, { tab: T, allowInInput: true });
@@ -1697,15 +1697,14 @@ function initKasirShortcuts() {
   registerShortcut('alt+c', triggerCustomerModal, { tab: T, allowInInput: true });
 
   // Ctrl+G / Alt+V: Toggle Katalog Grid <-> List View
-  const toggleCatalogViewShortcut = guardModal(() => {
-    if (!document.getElementById('kasir-root')) return false;
+  const toggleCatalogViewShortcut = guardKasirMain(() => {
     setCatalogView(catalogView === 'list' ? 'grid' : 'list');
   });
   registerShortcut('ctrl+g', toggleCatalogViewShortcut, { tab: T, allowInInput: true });
   registerShortcut('alt+v', toggleCatalogViewShortcut, { tab: T, allowInInput: true });
 
   // F6: Buka Pop-up Edit Item (aktif / terakhir)
-  registerShortcut('f6', guardModal(() => {
+  registerShortcut('f6', guardKasirMain(() => {
     if (keranjang.length === 0) { showInlineError('Keranjang kosong'); return false; }
     openEditItem(getTargetCartIndex());
   }), { tab: T, allowInInput: true });
@@ -1718,35 +1717,32 @@ function initKasirShortcuts() {
     const i = getTargetCartIndex();
     if (i >= 0) ubahQty(i, 1);
   };
-  registerShortcut('alt+-', guardModal(decQty), { tab: T, allowInInput: true });
-  registerShortcut('alt+=', guardModal(incQty), { tab: T, allowInInput: true });
-  registerShortcut('alt++', guardModal(incQty), { tab: T, allowInInput: true });
-  registerShortcut('-', guardModal(decQty), { tab: T });
-  registerShortcut('+', guardModal(incQty), { tab: T });
-  registerShortcut('=', guardModal(incQty), { tab: T });
-  registerShortcut('alt+arrowleft', guardModal(decQty), { tab: T, allowInInput: true });
-  registerShortcut('alt+arrowright', guardModal(incQty), { tab: T, allowInInput: true });
+  registerShortcut('alt+-', guardKasirMain(decQty), { tab: T, allowInInput: true });
+  registerShortcut('alt+=', guardKasirMain(incQty), { tab: T, allowInInput: true });
+  registerShortcut('alt++', guardKasirMain(incQty), { tab: T, allowInInput: true });
+  registerShortcut('-', guardKasirMain(decQty), { tab: T });
+  registerShortcut('+', guardKasirMain(incQty), { tab: T });
+  registerShortcut('=', guardKasirMain(incQty), { tab: T });
+  registerShortcut('alt+arrowleft', guardKasirMain(decQty), { tab: T, allowInInput: true });
+  registerShortcut('alt+arrowright', guardKasirMain(incQty), { tab: T, allowInInput: true });
 
-  registerShortcut('delete', guardModal(() => {
+  registerShortcut('delete', guardKasirMain(() => {
     const i = getTargetCartIndex();
     if (i >= 0 && keranjang[i]) hapusItem(i);
   }), { tab: T });
 
   // F7: Buka Pop-up Diskon Pesanan
-  registerShortcut('f7', guardModal(() => {
-    if (!document.getElementById('kasir-root')) return false;
+  registerShortcut('f7', guardKasirMain(() => {
     openDiskonNotaModal();
   }), { tab: T, allowInInput: true });
 
   // F8: Buka Pop-up Ongkos Kirim
-  registerShortcut('f8', guardModal(() => {
-    if (!document.getElementById('kasir-root')) return false;
+  registerShortcut('f8', guardKasirMain(() => {
     openDeliveryModal({ focusField: 'ongkir' });
   }), { tab: T, allowInInput: true });
 
   // Shift+F8: 1-klik Tunai Uang Pas (khusus pesanan toko / bukan delivery)
-  registerShortcut('shift+f8', guardModal(() => {
-    if (!document.getElementById('kasir-root')) return false;
+  registerShortcut('shift+f8', guardKasirMain(() => {
     if (isDeliveryActive()) {
       showToast('Uang Pas instan hanya tersedia untuk pesanan tanpa delivery', 'info');
       return true;
@@ -1755,13 +1751,12 @@ function initKasirShortcuts() {
   }), { tab: T, allowInInput: true });
 
   // F9 / F12 / Ctrl+Enter: Buka Layar Pembayaran Olsera V2
-  registerShortcut('f9', guardModal(() => openCheckout()), { tab: T, allowInInput: true });
-  registerShortcut('f12', guardModal(() => openCheckout()), { tab: T, allowInInput: true });
-  registerShortcut('ctrl+enter', guardModal(() => openCheckout()), { tab: T, allowInInput: true });
+  registerShortcut('f9', guardKasirMain(() => openCheckout()), { tab: T, allowInInput: true });
+  registerShortcut('f12', guardKasirMain(() => openCheckout()), { tab: T, allowInInput: true });
+  registerShortcut('ctrl+enter', guardKasirMain(() => openCheckout()), { tab: T, allowInInput: true });
 
   // F11 / Ctrl+S: Simpan Pending & Invoice PNG (WA)
-  const triggerPendingShortcut = guardModal(() => {
-    if (!document.getElementById('kasir-root')) return false;
+  const triggerPendingShortcut = guardKasirMain(() => {
     simpanPendingDeliveryCepat();
   });
   registerShortcut('f11', triggerPendingShortcut, { tab: T, allowInInput: true });
@@ -1776,16 +1771,14 @@ function initKasirShortcuts() {
   registerShortcut('ctrl+h', guardModal(() => window.showRiwayatPenjualan()), { tab: T, allowInInput: true });
 
   // Ctrl+N / Alt+N: Parkir Pesanan (+) / Lihat Pesanan Diparkir
-  registerShortcut('ctrl+n', guardModal(() => {
-    if (!document.getElementById('kasir-root')) return false;
+  registerShortcut('ctrl+n', guardKasirMain(() => {
     handleHoldOrList();
   }), { tab: T, allowInInput: true });
-  registerShortcut('alt+n', guardModal(() => {
-    if (!document.getElementById('kasir-root')) return false;
+  registerShortcut('alt+n', guardKasirMain(() => {
     handleHoldOrList();
   }), { tab: T, allowInInput: true });
 
-  registerShortcut('escape', guardModal(() => {
+  registerShortcut('escape', guardKasirMain(() => {
     const search = document.getElementById('input-search-produk');
     if (document.activeElement === search) return false;
     clearInlineError();

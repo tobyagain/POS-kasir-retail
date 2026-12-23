@@ -155,34 +155,42 @@ export async function importDatabase(backup) {
 
   // Pertahankan handle folder backup lokal di PC agar tidak hilang saat restore
   const existingFolderHandle = (await getByKey('meta', 'backupDirHandle'))?.value || null;
+  const targetStores = stores.filter(name => db.objectStoreNames.contains(name));
+  if (targetStores.length === 0) throw new Error('Tidak ada store tujuan yang tersedia di database');
 
-  for (const storeName of stores) {
-    if (!db.objectStoreNames.contains(storeName)) continue;
-    const records = backup.data[storeName];
-    const tx = db.transaction(storeName, 'readwrite');
-    const store = tx.objectStore(storeName);
+  // Restore atomik dalam 1 transaksi IDB lintas semua store agar error di tengah otomatis rollback
+  const txStores = db.objectStoreNames.contains('meta') && !targetStores.includes('meta')
+    ? [...targetStores, 'meta']
+    : targetStores;
 
-    // Clear store
-    await new Promise((resolve, reject) => {
-      const req = store.clear();
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
-    });
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(txStores, 'readwrite');
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('Restore backup gagal'));
+    tx.onabort = () => reject(tx.error || new Error('Restore backup dibatalkan'));
 
-    // Insert data
-    for (const record of records) {
-      if (storeName === 'meta' && record?.key === 'backupDirHandle') continue;
-      await new Promise((resolve, reject) => {
-        const req = store.put(record);
-        req.onsuccess = () => resolve();
-        req.onerror = () => reject(req.error);
-      });
+    try {
+      for (const storeName of targetStores) {
+        const store = tx.objectStore(storeName);
+        store.clear();
+        for (const record of backup.data[storeName]) {
+          if (storeName === 'meta' && record?.key === 'backupDirHandle') continue;
+          store.put(record);
+        }
+      }
+
+      if (db.objectStoreNames.contains('meta')) {
+        const metaStore = tx.objectStore('meta');
+        if (existingFolderHandle && typeof existingFolderHandle.getFileHandle === 'function') {
+          metaStore.put({ key: 'backupDirHandle', value: existingFolderHandle });
+        }
+        metaStore.put({ key: 'backupTerakhir', value: Date.now() });
+      }
+    } catch (err) {
+      tx.abort();
+      reject(err);
     }
-  }
+  });
 
-  if (existingFolderHandle && typeof existingFolderHandle.getFileHandle === 'function') {
-    await put('meta', { key: 'backupDirHandle', value: existingFolderHandle });
-  }
-  await put('meta', { key: 'backupTerakhir', value: Date.now() });
   invalidateCustomerCache();
 }
