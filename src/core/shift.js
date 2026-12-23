@@ -12,14 +12,21 @@ import { alokasiPembayaranNetto } from './reports.js';
 export function totalTunaiPenjualan(sales) {
   let total = 0;
   for (const s of sales) {
-    if (s.void) {
-      // Refund pending belum mengubah laci; refund selesai mengurangi laci.
-      if (s.refund?.status === 'selesai') total -= Number(s.refund.tunai || 0);
-      continue;
-    }
     const tunaiDibayar = (s.pembayaran || []).filter(p => p.metode === 'tunai').reduce((sum, p) => sum + p.jumlah, 0);
     const kembalian = s.kembalian || 0;
-    total += (tunaiDibayar - kembalian);
+    const tunaiNetto = Math.max(0, tunaiDibayar - kembalian);
+    if (s.void) {
+      if (s.refund?.status === 'pending') {
+        // Refund pending: uang tunai dari transaksi sebelumnya masih ada di laci.
+        total += tunaiNetto;
+      } else if (s.refund?.status === 'selesai') {
+        // Refund selesai: uang masuk awal (+tunaiNetto) dikurangi refund tunai -> impas 0 utk refund penuh.
+        total += (tunaiNetto - Number(s.refund.tunai || 0));
+      }
+      // Data void lama tanpa s.refund diabaikan (0, impas).
+      continue;
+    }
+    total += tunaiNetto;
   }
   return total;
 }

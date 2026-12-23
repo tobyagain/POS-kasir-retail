@@ -51,7 +51,25 @@ test('kas sistem menghitung refund tunai dari void', () => {
     { void: true, refund: { status: 'selesai', tunai: 10000 }, pembayaran: [{ metode: 'tunai', jumlah: 10000 }], kembalian: 0 },
     { void: false, pembayaran: [{ metode: 'tunai', jumlah: 5000 }], kembalian: 0 },
   ];
-  assert.equal(hitungKasSistem(shift, sales, []), 195000);
+  assert.equal(hitungKasSistem(shift, sales, []), 205000);
+});
+
+test('void refund selesai penuh mengembalikan kas sistem ke modal awal', () => {
+  const shift = { modalAwal: 250000 };
+  const sales = [
+    { void: true, refund: { status: 'selesai', tunai: 21000 }, pembayaran: [{ metode: 'tunai', jumlah: 21000 }], kembalian: 0 },
+  ];
+  assert.equal(totalTunaiPenjualan(sales), 0);
+  assert.equal(hitungKasSistem(shift, sales, []), 250000);
+});
+
+test('void refund pending tetap menghitung tunai masuk karena uang fisik masih di laci', () => {
+  const shift = { modalAwal: 250000 };
+  const sales = [
+    { void: true, refund: { status: 'pending', tunai: 21000 }, pembayaran: [{ metode: 'tunai', jumlah: 21000 }], kembalian: 0 },
+  ];
+  assert.equal(totalTunaiPenjualan(sales), 21000);
+  assert.equal(hitungKasSistem(shift, sales, []), 271000);
 });
 
 test('kas sistem = modal + tunai + masuk - keluar (INV-4)', () => {
