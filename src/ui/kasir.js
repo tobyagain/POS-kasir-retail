@@ -67,7 +67,6 @@ let keranjang = [];
 let shiftAktif = null;
 let produkList = [];
 let metodeBayarAktif = ['tunai', 'qris'];
-let activeKategori = '';
 let selectedResultIndex = -1;
 let activeCartIndex = -1;
 let lastSaleId = null;
@@ -134,7 +133,6 @@ export async function initKasirUI() {
   if (!shiftSama) {
     keranjang = [];
     lastSaleId = null;
-    activeKategori = '';
     diskonNota = 0;
     deliveryForm = createEmptyDeliveryForm();
     shiftAktif = shiftTerbaru;
@@ -152,7 +150,6 @@ export async function initKasirUI() {
     syncHeaderCustomerUI();
     syncCatalogViewUI();
     syncStockFilterUI();
-    renderCategoryPanel();
     renderProdukGrid(document.getElementById('input-search-produk')?.value.trim().toLowerCase() || '');
     renderKeranjang();
     refreshDeliveryBadge();
@@ -210,13 +207,6 @@ function bindKasirPanelDelegation() {
     }
     if (action === 'catalog-view') {
       setCatalogView(btn.dataset.view === 'list' ? 'list' : 'grid');
-    }
-    if (action === 'filter-kategori') {
-      activeKategori = btn.dataset.kategori || '';
-      selectedResultIndex = -1;
-      renderCategoryPanel();
-      const q = document.getElementById('input-search-produk')?.value.trim().toLowerCase() || '';
-      renderProdukGrid(q);
     }
     if (action === 'produk-row') {
       const produk = produkList.find(p => p.id === btn.dataset.produkId);
@@ -459,9 +449,6 @@ async function renderKasir() {
           <div id="produk-panel" class="kasir-olsera-produk-area" tabindex="-1" aria-label="Daftar produk">
             <div id="produk-grid" class="${catalogView === 'list' ? 'produk-list-wrap' : 'produk-grid produk-grid--olsera'}"></div>
           </div>
-
-          <!-- Panel Kategori Permanen di BAWAH Katalog -->
-          <div id="kasir-category-panel" class="kasir-cat-bottom" aria-label="Filter kategori produk"></div>
         </div>
       </div>
     </div>
@@ -472,7 +459,6 @@ async function renderKasir() {
   syncHeaderCustomerUI();
   syncCatalogViewUI();
   syncStockFilterUI();
-  renderCategoryPanel();
   renderProdukGrid();
   renderKeranjang();
   refreshDeliveryBadge();
@@ -486,29 +472,6 @@ function syncStockFilterUI() {
   btn.title = hideZeroStock
     ? 'Filter aktif: hanya stok > 0 (klik untuk tampilkan semua)'
     : 'Filter stok > 0 (sembunyikan stok kosong)';
-}
-
-function renderCategoryPanel() {
-  const panel = document.getElementById('kasir-category-panel');
-  if (!panel) return;
-
-  const uniqueCats = Array.from(
-    new Set(produkList.map(p => (p.kategori || '').trim()).filter(Boolean))
-  ).sort((a, b) => a.localeCompare(b, 'id'));
-
-  if (uniqueCats.length === 0) {
-    panel.style.display = 'none';
-    panel.innerHTML = '';
-    return;
-  }
-
-  panel.style.display = 'grid';
-  panel.innerHTML = [
-    `<button type="button" class="kasir-cat-btn ${activeKategori === '' ? 'active' : ''}" data-action="filter-kategori" data-kategori="">Semua Kategori</button>`,
-    ...uniqueCats.map(c =>
-      `<button type="button" class="kasir-cat-btn ${activeKategori === c ? 'active' : ''}" data-action="filter-kategori" data-kategori="${escapeHtml(c)}" title="${escapeHtml(c)}">${escapeHtml(c)}</button>`
-    )
-  ].join('');
 }
 
 function bindKasirInputs() {
@@ -1210,8 +1173,6 @@ function renderProdukGrid(searchQuery = '') {
       p.nama.toLowerCase().includes(searchQuery) ||
       (p.barcode && p.barcode.toLowerCase().includes(searchQuery))
     );
-  } else if (activeKategori) {
-    filtered = filtered.filter(p => (p.kategori || '').trim() === activeKategori);
   }
 
   if (filtered.length === 0) {
@@ -1377,7 +1338,7 @@ function renderKeranjang() {
             <div class="koi-qty">
               <div class="stepper stepper--compact">
                 <button type="button" data-action="qty-minus" data-index="${i}" class="stepper-btn" aria-label="Kurangi qty">&minus;</button>
-                <span class="stepper-val">${it.qty}</span>
+                <input type="text" inputmode="numeric" class="stepper-input num" data-qty-index="${i}" value="${it.qty}" aria-label="Qty ${escapeHtml(it.nama)}">
                 <button type="button" data-action="qty-plus" data-index="${i}" class="stepper-btn" aria-label="Tambah qty">+</button>
               </div>
             </div>
@@ -1387,6 +1348,73 @@ function renderKeranjang() {
         `).join('')}
       </div>
     `;
+
+    container.querySelectorAll('input[data-qty-index]').forEach((input) => {
+      const idx = Number(input.dataset.qtyIndex);
+      const commitQty = () => {
+        const item = keranjang[idx];
+        if (!item) return;
+        const val = parseInt(input.value.replace(/\D/g, ''), 10);
+        if (!Number.isSafeInteger(val) || val < 1) {
+          input.value = String(item.qty);
+          return;
+        }
+        item.qty = val;
+        item.subtotal = Math.max(0, item.qty * item.hargaJualSnapshot - item.diskonItem);
+        input.value = String(item.qty);
+        const row = input.closest('[data-cart-row]');
+        const totalCell = row?.querySelector('[data-total-item]');
+        if (totalCell) totalCell.textContent = formatRupiah(item.subtotal);
+        const subQty = row?.querySelector('.koi-sub > span:first-child');
+        if (subQty) subQty.textContent = `${item.qty} \u00d7 ${formatHargaRingkas(item.hargaJualSnapshot)}`;
+        hitungTotal();
+      };
+
+      input.addEventListener('focus', () => {
+        setActiveCartRow(idx);
+        input.select();
+      });
+
+      input.addEventListener('click', (e) => {
+        e.stopPropagation();
+      });
+
+      input.addEventListener('input', () => {
+        const item = keranjang[idx];
+        if (!item) return;
+        const raw = input.value.replace(/\D/g, '');
+        if (input.value !== raw) input.value = raw;
+        if (raw === '') return;
+        const val = parseInt(raw, 10);
+        if (!Number.isSafeInteger(val) || val < 1) return;
+        item.qty = val;
+        item.subtotal = Math.max(0, item.qty * item.hargaJualSnapshot - item.diskonItem);
+        const row = input.closest('[data-cart-row]');
+        const totalCell = row?.querySelector('[data-total-item]');
+        if (totalCell) totalCell.textContent = formatRupiah(item.subtotal);
+        const subQty = row?.querySelector('.koi-sub > span:first-child');
+        if (subQty) subQty.textContent = `${item.qty} \u00d7 ${formatHargaRingkas(item.hargaJualSnapshot)}`;
+        hitungTotal();
+      });
+
+      input.addEventListener('keydown', (e) => {
+        if (['Backspace', 'Delete', 'ArrowUp', 'ArrowDown', 'Enter', 'Escape'].includes(e.key)) {
+          e.stopPropagation();
+        }
+        const item = keranjang[idx];
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commitQty();
+          focusElement('#input-search-produk');
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          if (item) input.value = String(item.qty);
+          focusElement('#input-search-produk');
+        }
+      });
+
+      input.addEventListener('blur', commitQty);
+    });
   }
 
   hitungTotal();
@@ -1460,7 +1488,6 @@ function resetKeranjang({ focusSearch = true } = {}) {
   }
   syncHeaderCustomerUI();
   clearInlineError();
-  renderCategoryPanel();
   renderProdukGrid();
   renderKeranjang();
 }
