@@ -1,5 +1,5 @@
 // customerService — manajemen pelanggan (auto-save & autocomplete delivery)
-import { getAll, getByKey, put, transaction, generateId } from '../data/db.js';
+import { getAll, getByKey, put, deleteByKey, transaction, generateId } from '../data/db.js';
 
 function normalizeDigits(telp) {
   return String(telp || '').replace(/\D/g, '');
@@ -232,4 +232,71 @@ export async function importPelangganBulk(records) {
   }
 
   return { total: records.length, baru, diperbarui, dilewati };
+}
+
+/** Hapus pelanggan berdasarkan ID dan kosongkan cache. */
+export async function hapusPelanggan(id) {
+  if (!id) throw new Error('ID pelanggan wajib diisi');
+  await deleteByKey('customers', id);
+  invalidateCustomerCache();
+}
+
+/** Ambil riwayat transaksi (sales lunas non-void & pending delivery aktif) untuk satu pelanggan. */
+export async function getRiwayatPelanggan(customer) {
+  if (!customer || typeof customer !== 'object') {
+    return {
+      sales: [],
+      pendingOrders: [],
+      totalBelanja: 0,
+      jumlahOrder: 0,
+      lastOrder: null
+    };
+  }
+
+  const [allSales, allOrders] = await Promise.all([
+    getAll('sales'),
+    getAll('deliveryOrders')
+  ]);
+
+  const customerId = customer.id || null;
+  const customerPhoneDigits = normalizeDigits(customer.telepon);
+  const hasPhoneMatch = customerPhoneDigits.length >= 7;
+  const customerNamaLower = String(customer.nama || '').trim().toLowerCase();
+
+  const matchesCustomer = (record) => {
+    const d = record?.delivery;
+    if (!d) return false;
+    if (customerId && d.customerId === customerId) return true;
+    if (hasPhoneMatch && normalizeDigits(d.telepon) === customerPhoneDigits) return true;
+    if (customerNamaLower && String(d.nama || '').trim().toLowerCase() === customerNamaLower) return true;
+    return false;
+  };
+
+  const sales = allSales
+    .filter(s => !s.void && matchesCustomer(s))
+    .sort((a, b) => (b.tanggal || 0) - (a.tanggal || 0));
+
+  const pendingOrders = allOrders
+    .filter(o => o.statusBayar === 'belum_bayar' && !o.batal && matchesCustomer(o))
+    .sort((a, b) => (b.tanggal || 0) - (a.tanggal || 0));
+
+  const totalBelanja = sales.reduce((sum, s) => sum + (Number(s.totalNetto) || 0), 0);
+  const jumlahOrder = sales.length;
+
+  const latestSale = sales[0] || null;
+  const latestPending = pendingOrders[0] || null;
+  let lastOrder = null;
+  if (latestSale && latestPending) {
+    lastOrder = (latestSale.tanggal || 0) >= (latestPending.tanggal || 0) ? latestSale : latestPending;
+  } else {
+    lastOrder = latestSale || latestPending || null;
+  }
+
+  return {
+    sales,
+    pendingOrders,
+    totalBelanja,
+    jumlahOrder,
+    lastOrder
+  };
 }

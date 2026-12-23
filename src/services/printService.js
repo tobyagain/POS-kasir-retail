@@ -1,6 +1,7 @@
 // printService — orkestrasi cetak struk
 import { getByKey } from '../data/db.js';
 import { buildReceipt } from '../core/receipt.js';
+import { buildShippingLabel } from '../core/shippingLabel.js';
 import { renderHTML } from '../print/renderHTML.js';
 import { renderESCPOS } from '../print/renderESCPOS.js';
 import { openDrawer } from '../print/drawer.js';
@@ -34,6 +35,38 @@ export async function cetakStruk(sale) {
     // Mode Desktop .exe: silent Win32 ESC/POS (fallback ke browser jika dibuka di web/PWA)
     if (isDesktopApp()) {
       await cetakViaTauriESCPOS(doc, printerWidth, printerName, drawerEnabled);
+    } else {
+      cetakViaBrowser(doc, printerWidth);
+    }
+  } else {
+    throw new Error('printMethod tidak valid');
+  }
+}
+
+/**
+ * Cetak label pengiriman thermal (tidak pernah membuka laci kas).
+ */
+export async function cetakLabelPengiriman(record) {
+  const toko = (await getByKey('meta', 'toko'))?.value || { nama: 'Toko Saya', alamat: '', telp: '' };
+  const printerEnabled = (await getByKey('meta', 'printerEnabled'))?.value ?? false;
+  const printerWidth = (await getByKey('meta', 'printerWidth'))?.value || '58';
+  const printMethod = (await getByKey('meta', 'printMethod'))?.value || 'browser';
+  const printerName = (await getByKey('meta', 'printerName'))?.value || '';
+
+  const doc = buildShippingLabel(record, toko);
+
+  if (!printerEnabled) {
+    previewStruk(doc, printerWidth);
+    return;
+  }
+
+  if (printMethod === 'browser') {
+    cetakViaBrowser(doc, printerWidth);
+  } else if (printMethod === 'escpos') {
+    await cetakViaESCPOS(doc, printerWidth, false);
+  } else if (printMethod === 'tauri-escpos') {
+    if (isDesktopApp()) {
+      await cetakViaTauriESCPOS(doc, printerWidth, printerName, false);
     } else {
       cetakViaBrowser(doc, printerWidth);
     }

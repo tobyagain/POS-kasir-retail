@@ -2,6 +2,7 @@
 import { listProduk, buatProduk, updateProduk, nonaktifkanProduk } from '../services/productService.js';
 import { simpanBarangMasuk } from '../services/purchaseService.js';
 import { suggestNextNumericSku } from '../core/importProduk.js';
+import { normalizeWholesaleTiers, formatWholesaleSummary } from '../core/wholesale.js';
 import { bindNumericInput, readNumericInput } from './numeric-input.js';
 import { escapeHtml, formatRupiah, showToast } from './utils.js';
 
@@ -31,7 +32,80 @@ function bindProdukPanelDelegation() {
         showToast(`SKU otomatis: ${nextSku}`, 'info');
       }
     }
+    if (action === 'tambah-tier') {
+      const wrap = btn.closest('.grosir-section')?.querySelector('.grosir-tiers-list');
+      if (wrap) appendWholesaleTierRow(wrap);
+    }
+    if (action === 'hapus-tier') {
+      btn.closest('.grosir-tier-row')?.remove();
+    }
   });
+}
+
+function buildWholesaleRowHtml(tier = {}) {
+  const minQtyVal = tier.minQty ? String(tier.minQty) : '';
+  const hargaVal = tier.harga !== undefined && tier.harga !== null && tier.harga !== ''
+    ? Number(tier.harga).toLocaleString('id-ID')
+    : '';
+  return `
+    <div class="grosir-tier-row" style="display:grid; grid-template-columns:110px 1fr auto; gap:8px; align-items:center; margin-bottom:8px;">
+      <input type="text" inputmode="numeric" data-grosir-min-qty class="num" placeholder="Min Qty (>=2)" value="${escapeHtml(minQtyVal)}" style="width:100%; text-align:right;">
+      <input type="text" inputmode="numeric" data-grosir-harga class="num" placeholder="Harga Satuan Rp" value="${escapeHtml(hargaVal)}" style="width:100%; text-align:right;">
+      <button type="button" class="secondary btn-danger btn-sm" data-action-produk="hapus-tier">Hapus</button>
+    </div>
+  `;
+}
+
+function buildWholesaleSectionHtml(tiers = []) {
+  const normalized = normalizeWholesaleTiers(tiers);
+  return `
+    <div class="grosir-section mt-2" style="padding:12px; background:var(--surface-2); border:1px solid var(--border); border-radius:8px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+        <div>
+          <div style="font-size:13px; font-weight:700; color:var(--text);">Harga Grosir Bertingkat (Opsional)</div>
+          <div style="font-size:11.5px; color:var(--text-mute);">Otomatis aktif di Kasir saat qty mencapai minimal jumlah beli (&gt;= 2).</div>
+        </div>
+        <button type="button" class="secondary btn-sm" data-action-produk="tambah-tier">+ Tambah Tingkat Grosir</button>
+      </div>
+      <div class="grosir-tiers-list">
+        ${normalized.map(t => buildWholesaleRowHtml(t)).join('')}
+      </div>
+    </div>
+  `;
+}
+
+function bindWholesaleNumericInputs(root) {
+  if (!root) return;
+  root.querySelectorAll('[data-grosir-min-qty], [data-grosir-harga]').forEach((inp) => {
+    if (inp.dataset.grosirNumBound === '1') return;
+    inp.dataset.grosirNumBound = '1';
+    bindNumericInput(inp);
+  });
+}
+
+function appendWholesaleTierRow(listEl, tier = {}) {
+  const temp = document.createElement('div');
+  temp.innerHTML = buildWholesaleRowHtml(tier);
+  const row = temp.firstElementChild;
+  if (!row) return;
+  listEl.appendChild(row);
+  bindWholesaleNumericInputs(row);
+  row.querySelector('[data-grosir-min-qty]')?.focus();
+}
+
+function readWholesaleTiersFromForm(form) {
+  const rows = form.querySelectorAll('.grosir-tier-row');
+  const raw = [];
+  rows.forEach((row) => {
+    const minEl = row.querySelector('[data-grosir-min-qty]');
+    const hargaEl = row.querySelector('[data-grosir-harga]');
+    const minVal = minEl ? readNumericInput(minEl) : 0;
+    const hargaVal = hargaEl ? readNumericInput(hargaEl) : 0;
+    if (minEl?.value.trim() !== '' && hargaEl?.value.trim() !== '') {
+      raw.push({ minQty: minVal, harga: hargaVal });
+    }
+  });
+  return normalizeWholesaleTiers(raw);
 }
 
 function buildKategoriDatalistHtml() {
@@ -112,7 +186,12 @@ async function renderList() {
                     <td style="font-weight:600; color:var(--text);">${escapeHtml(p.nama)}</td>
                     <td style="color:var(--text-soft);">${escapeHtml(p.kategori || '-')}</td>
                     <td style="color:var(--text-soft);">${escapeHtml(p.satuan)}</td>
-                    <td class="text-right font-bold" style="color:var(--accent-text);">${formatRupiah(p.hargaJual)}</td>
+                    <td class="text-right font-bold" style="color:var(--accent-text);">
+                      ${formatRupiah(p.hargaJual)}
+                      ${Array.isArray(p.hargaGrosir) && p.hargaGrosir.length > 0
+                        ? `<span class="badge badge-info" style="margin-left:4px; font-size:10.5px; padding:2px 6px;" title="${escapeHtml(formatWholesaleSummary(p.hargaGrosir))}">Grosir</span>`
+                        : ''}
+                    </td>
                     <td class="text-right" style="color:var(--text-soft);">${formatRupiah(p.hpp)}</td>
                     <td class="text-right" style="color:var(--text-soft);">${p.hpp > 0 ? calcMarginPct(p.hargaJual, p.hpp) : '-'}</td>
                     <td class="text-right">
@@ -479,6 +558,8 @@ window.showFormTambahProduk = () => {
               <input type="text" inputmode="numeric" name="hargaJual" id="input-harga-jual" class="num" required placeholder="Harga jual ke pelanggan" style="width:100%; font-size:16px; font-weight:700; text-align:right;">
             </div>
 
+            ${buildWholesaleSectionHtml([])}
+
             <div class="notice-info mt-2">
               <div style="font-size:12px; font-weight:700; margin-bottom:4px;">Catatan HPP &amp; Stok</div>
               <p style="font-size:12px; margin:0; line-height:1.5;">
@@ -498,6 +579,7 @@ window.showFormTambahProduk = () => {
 
   bindNumericInput(document.getElementById('input-harga-jual'));
   bindNumericInput(document.querySelector('#form-produk [name="stokMin"]'));
+  bindWholesaleNumericInputs(document.getElementById('form-produk'));
 
   document.getElementById('form-produk').onsubmit = async (e) => {
     e.preventDefault();
@@ -509,7 +591,8 @@ window.showFormTambahProduk = () => {
         kategori: form.kategori.value.trim(),
         satuan: form.satuan.value,
         hargaJual: readNumericInput(form.hargaJual),
-        stokMin: readNumericInput(form.stokMin)
+        stokMin: readNumericInput(form.stokMin),
+        hargaGrosir: readWholesaleTiersFromForm(form)
       });
       showToast('Produk berhasil ditambahkan', 'success');
       initProdukUI();
@@ -573,6 +656,8 @@ window.editProduk = async (produkId) => {
               <input type="text" inputmode="numeric" name="hargaJual" id="edit-harga-jual" class="num" value="${produk.hargaJual.toLocaleString('id-ID')}" required style="width:100%; font-size:16px; font-weight:700; text-align:right;">
             </div>
 
+            ${buildWholesaleSectionHtml(produk.hargaGrosir || [])}
+
             <div style="margin-top:1rem; padding:1rem; background:var(--surface-2); border:1px solid var(--border); border-radius:8px;">
               <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:1rem; font-size:13px;">
                 <div>
@@ -609,6 +694,7 @@ window.editProduk = async (produkId) => {
   const hargaInput = document.getElementById('edit-harga-jual');
   bindNumericInput(stokMinInput);
   bindNumericInput(hargaInput);
+  bindWholesaleNumericInputs(document.getElementById('form-edit'));
 
   hargaInput?.addEventListener('input', () => {
     const h = readNumericInput(hargaInput) || 0;
@@ -630,7 +716,8 @@ window.editProduk = async (produkId) => {
         kategori: form.kategori.value.trim(),
         satuan: form.satuan.value,
         hargaJual: readNumericInput(form.hargaJual),
-        stokMin: readNumericInput(form.stokMin)
+        stokMin: readNumericInput(form.stokMin),
+        hargaGrosir: readWholesaleTiersFromForm(form)
       });
       showToast('Produk berhasil diupdate', 'success');
       initProdukUI();

@@ -6,8 +6,27 @@ import {
   copyInvoiceImageToClipboard,
   downloadInvoiceImage
 } from '../print/renderInvoiceImage.js';
+import { buildWaOrderMessage, buildWaUrl, formatPhoneToWa } from '../core/whatsapp.js';
+import { cetakLabelPengiriman } from '../services/printService.js';
 
 const MODAL_ID = 'invoice-modal-overlay';
+
+function preloadLogoImage(dataUrl, timeoutMs = 600) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (img) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(img);
+    };
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    const img = new Image();
+    img.onload = () => finish(img.width > 0 && img.height > 0 ? img : null);
+    img.onerror = () => finish(null);
+    img.src = dataUrl;
+  });
+}
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -60,10 +79,23 @@ export async function showInvoiceModal(record, { onCetakStruk } = {}) {
     console.warn('Gagal memuat profil toko:', err);
   }
 
+  let logoImage = null;
+  try {
+    const logoMeta = await getByKey('meta', 'tokoLogo');
+    const logoVal = logoMeta?.value;
+    if (typeof logoVal === 'string' && logoVal.startsWith('data:image/')) {
+      logoImage = await preloadLogoImage(logoVal, 600);
+    }
+  } catch (err) {
+    console.warn('Gagal memuat logo toko:', err);
+  }
+
   const data = buildInvoiceData(record, tokoValue);
-  const canvas = renderInvoiceCanvas(data);
+  const canvas = renderInvoiceCanvas(data, { logoImage });
   const noDokumen = data.noDokumen || record?.noStruk || record?.noOrder || 'DRAFT';
   const filename = `invoice-${sanitizeFilename(noDokumen)}.png`;
+  const hasDeliveryInfo = Boolean(data.delivery.nama || data.delivery.alamat);
+  const showRekeningTip = data.statusBayar !== 'lunas' && !String(tokoValue.rekening || '').trim();
 
   canvas.style.maxWidth = '100%';
   canvas.style.height = 'auto';
@@ -112,18 +144,34 @@ export async function showInvoiceModal(record, { onCetakStruk } = {}) {
       <div style="padding:12px 18px; border-top:1px solid var(--border); background:var(--surface);">
         <div id="invoice-modal-status" style="display:none; margin-bottom:10px; padding:8px 12px; border:1px solid var(--border); border-radius:8px; font-size:12px; font-weight:600;"></div>
         <div style="display:flex; flex-wrap:wrap; gap:8px;">
-          <button type="button" class="primary" data-invoice-action="copy" style="flex:1 1 210px; padding:11px 16px; font-size:13px;">
+          <button type="button" class="primary" data-invoice-action="copy" style="flex:1 1 200px; padding:10px 14px; font-size:13px;">
             Salin Gambar (Ctrl+V ke WA)
           </button>
-          <button type="button" class="secondary" data-invoice-action="download" style="flex:1 1 130px; padding:11px 14px; font-size:13px;">
+          <button type="button" class="secondary" data-invoice-action="copy-wa-text" style="flex:1 1 130px; padding:10px 12px; font-size:13px;">
+            Salin Teks WA
+          </button>
+          <button type="button" class="secondary" data-invoice-action="open-wa" style="flex:1 1 110px; padding:10px 12px; font-size:13px;">
+            Buka WA
+          </button>
+          <button type="button" class="secondary" data-invoice-action="download" style="flex:1 1 125px; padding:10px 12px; font-size:13px;">
             Download PNG
           </button>
+          ${hasDeliveryInfo ? `
+            <button type="button" class="secondary" data-invoice-action="print-label" style="flex:1 1 115px; padding:10px 12px; font-size:13px;">
+              Label 58mm
+            </button>
+          ` : ''}
           ${typeof onCetakStruk === 'function' ? `
-            <button type="button" class="secondary" data-invoice-action="print" style="flex:1 1 110px; padding:11px 14px; font-size:13px;">
+            <button type="button" class="secondary" data-invoice-action="print" style="flex:1 1 110px; padding:10px 12px; font-size:13px;">
               Cetak Struk
             </button>
           ` : ''}
         </div>
+        ${showRekeningTip ? `
+          <div style="margin-top:8px; font-size:11px; color:var(--text-mute); line-height:1.35;">
+            Tip: isi Info Rekening di Pengaturan agar tampil otomatis di invoice.
+          </div>
+        ` : ''}
       </div>
     </div>
   `;
@@ -178,6 +226,59 @@ export async function showInvoiceModal(record, { onCetakStruk } = {}) {
         );
       } finally {
         btnCopy.disabled = false;
+      }
+    });
+  }
+
+  const btnCopyWaText = overlay.querySelector('[data-invoice-action="copy-wa-text"]');
+  if (btnCopyWaText) {
+    btnCopyWaText.addEventListener('click', async () => {
+      btnCopyWaText.disabled = true;
+      try {
+        const message = buildWaOrderMessage(record, tokoValue);
+        if (!navigator?.clipboard?.writeText) {
+          throw new Error('Clipboard teks tidak didukung browser ini');
+        }
+        await navigator.clipboard.writeText(message);
+        setStatus(statusEl, 'Teks pesan WA tersalin ke clipboard.', 'ok');
+      } catch (err) {
+        setStatus(statusEl, `Gagal menyalin teks WA (${err.message}).`, 'error');
+      } finally {
+        btnCopyWaText.disabled = false;
+      }
+    });
+  }
+
+  const btnOpenWa = overlay.querySelector('[data-invoice-action="open-wa"]');
+  if (btnOpenWa) {
+    btnOpenWa.addEventListener('click', () => {
+      try {
+        const message = buildWaOrderMessage(record, tokoValue);
+        const url = buildWaUrl(data.delivery.telepon, message);
+        window.open(url, '_blank', 'noopener,noreferrer');
+        const waPhone = formatPhoneToWa(data.delivery.telepon);
+        setStatus(
+          statusEl,
+          waPhone ? `Membuka WhatsApp ke ${waPhone}.` : 'Membuka WhatsApp (pilih kontak tujuan).',
+          'ok'
+        );
+      } catch (err) {
+        setStatus(statusEl, `Gagal membuka WhatsApp: ${err.message}`, 'error');
+      }
+    });
+  }
+
+  const btnPrintLabel = overlay.querySelector('[data-invoice-action="print-label"]');
+  if (btnPrintLabel) {
+    btnPrintLabel.addEventListener('click', async () => {
+      btnPrintLabel.disabled = true;
+      try {
+        await cetakLabelPengiriman(record);
+        setStatus(statusEl, 'Label pengiriman 58mm dikirim ke printer.', 'ok');
+      } catch (err) {
+        setStatus(statusEl, `Gagal cetak label: ${err.message}`, 'error');
+      } finally {
+        btnPrintLabel.disabled = false;
       }
     });
   }

@@ -100,6 +100,91 @@ export async function buatPendingDelivery({ items, diskonNota = 0, ongkir = 0, d
 }
 
 /**
+ * Perbarui pending delivery order (status 'belum_bayar' dan belum batal).
+ * Tidak menyentuh stok atau sale; menjaga noOrder, tanggal, statusBayar, statusKirim, saleId, batal, batalAlasan.
+ */
+export async function updatePendingDelivery(orderId, { items, diskonNota = 0, ongkir = 0, delivery, kasir }) {
+  if (!orderId) throw new Error('ID order delivery wajib diisi');
+
+  const validItems = itemsValid(items);
+  diskonNota = money(diskonNota, 'diskon nota');
+  ongkir = money(ongkir, 'ongkir');
+
+  const totalBruto = validItems.reduce((sum, item) => sum + item.subtotal, 0);
+  if (diskonNota > totalBruto) throw new Error('diskon nota melebihi subtotal');
+
+  const valid = validateDeliveryInput({ ...(delivery || {}), ongkir });
+  if (!valid.ok) throw new Error(valid.message);
+
+  // Auto-save / perbarui pelanggan
+  const customer = await upsertPelanggan({
+    id: delivery.customerId || undefined,
+    nama: delivery.nama,
+    telepon: delivery.telepon || '',
+    alamat: delivery.alamat,
+    catatan: delivery.catatan || ''
+  });
+
+  const now = Date.now();
+  let updatedOrder;
+
+  await transaction(['deliveryOrders'], 'readwrite', (stores, tx) => {
+    const getReq = stores.deliveryOrders.get(orderId);
+    getReq.onsuccess = () => {
+      const current = getReq.result;
+      if (!current) {
+        tx._abortError = new Error('Order delivery tidak ditemukan');
+        tx.abort();
+        return;
+      }
+      if (current.batal) {
+        tx._abortError = new Error('Order delivery sudah dibatalkan');
+        tx.abort();
+        return;
+      }
+      if (current.statusBayar !== 'belum_bayar') {
+        tx._abortError = new Error('Order delivery sudah lunas');
+        tx.abort();
+        return;
+      }
+
+      updatedOrder = {
+        ...current,
+        id: current.id,
+        noOrder: current.noOrder,
+        tanggal: current.tanggal,
+        items: validItems,
+        diskonNota,
+        ongkir,
+        totalBruto,
+        totalNetto: totalBruto - diskonNota + ongkir,
+        delivery: {
+          customerId: customer.id,
+          nama: customer.nama,
+          telepon: customer.telepon,
+          alamat: customer.alamat,
+          kurir: (delivery.kurir || '').trim(),
+          resi: (delivery.resi || '').trim(),
+          catatan: (delivery.catatan || '').trim()
+        },
+        statusBayar: 'belum_bayar',
+        statusKirim: current.statusKirim,
+        saleId: current.saleId,
+        kasir: kasir || current.kasir,
+        batal: current.batal,
+        batalAlasan: current.batalAlasan,
+        diubah: now
+      };
+
+      stores.deliveryOrders.put(updatedOrder);
+    };
+    getReq.onerror = () => tx.abort();
+  });
+
+  return updatedOrder;
+}
+
+/**
  * Lunasi pending delivery order -> simpan penjualan resmi (potong stok, masuk shift & laporan).
  */
 export async function lunasiPendingDelivery(orderId, { shiftId, pembayaran, kasir }) {

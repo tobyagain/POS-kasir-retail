@@ -59,6 +59,15 @@
               </svg>
               <span class="nav-label">Kasir</span>
             </button>
+            <button type="button" class="tab-btn" data-tab="pelanggan" data-shortcut="9" title="Pelanggan (Alt+9)">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+                <circle cx="9" cy="7" r="4"></circle>
+                <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+                <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+              </svg>
+              <span class="nav-label">Pelanggan</span>
+            </button>
             <button type="button" class="tab-btn" data-tab="shift" data-shortcut="5" title="Shift (Alt+5)">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="9"></circle>
@@ -170,6 +179,7 @@
 
       <main id="tab-content">
         <div class="tab-panel active" data-panel="kasir"></div>
+        <div class="tab-panel" data-panel="pelanggan"></div>
         <div class="tab-panel" data-panel="produk"></div>
         <div class="tab-panel" data-panel="barang-masuk"></div>
         <div class="tab-panel" data-panel="stok"></div>
@@ -226,6 +236,7 @@
           <h3>Navigasi Tab &amp; Panduan</h3>
           <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(175px, 1fr)); gap:4px 16px;">
             <div class="shortcut-item"><span>Kasir</span><span><kbd class="kbd-key">Alt+1</kbd></span></div>
+            <div class="shortcut-item"><span>Pelanggan</span><span><kbd class="kbd-key">Alt+9</kbd></span></div>
             <div class="shortcut-item"><span>Produk</span><span><kbd class="kbd-key">Alt+2</kbd></span></div>
             <div class="shortcut-item"><span>Barang Masuk</span><span><kbd class="kbd-key">Alt+3</kbd></span></div>
             <div class="shortcut-item"><span>Stok</span><span><kbd class="kbd-key">Alt+4</kbd></span></div>
@@ -242,6 +253,6 @@
 
   <div id="toast-container" aria-live="polite"></div>
 
-  <script type="module" src="./src/app.js?v=20261223-14"></script>
+  <script type="module" src="./src/app.js?v=20261223-15"></script>
 </body>
 </html>

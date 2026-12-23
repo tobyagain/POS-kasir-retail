@@ -7,7 +7,7 @@ import {
 } from '../services/deliveryOrderService.js';
 import { getPenjualan, updateStatusDelivery } from '../services/saleService.js';
 import { getShiftTerbuka } from '../services/shiftService.js';
-import { cetakStruk } from '../services/printService.js';
+import { cetakStruk, cetakLabelPengiriman } from '../services/printService.js';
 import { validateCheckout, hitungKembalianTunai } from '../core/checkout.js';
 import { bindNumericInput, readNumericInput } from './numeric-input.js';
 import { showInvoiceModal } from './invoice-modal.js';
@@ -15,10 +15,13 @@ import { parseImportPelanggan } from '../core/importPelanggan.js';
 import { importPelangganBulk } from '../services/customerService.js';
 import { listHeldOrders, deleteHeldOrder } from '../services/holdOrderService.js';
 import { formatJam } from './utils.js';
+import { buildWaOrderMessage, buildWaUrl, formatPhoneToWa } from '../core/whatsapp.js';
+import { getByKey } from '../data/db.js';
 
 let activeFilter = 'semua'; // 'semua' | 'belum_bayar' | 'hold' | 'diproses' | 'dikirim' | 'selesai'
 let searchQuery = '';
 let cachedData = { pending: [], paid: [] };
+let cachedToko = { nama: 'Toko Saya', alamat: '', telp: '', rekening: '' };
 let inlineFeedback = null; // { type: 'ok' | 'error', text: string }
 
 const DLV_MODAL_ID = 'delivery-action-modal';
@@ -90,15 +93,15 @@ function getAllEntries() {
 function getStatusBadge(statusKey) {
   switch (statusKey) {
     case 'belum_bayar':
-      return { label: 'Belum Bayar', style: 'background:var(--warn-soft); color:#92400e; border:1px solid #fcd34d;' };
+      return { label: 'Belum Bayar', cls: 'dlv-badge dlv-badge--belum_bayar' };
     case 'diproses':
-      return { label: 'Diproses', style: 'background:#dbeafe; color:#1e40af; border:1px solid #93c5fd;' };
+      return { label: 'Diproses', cls: 'dlv-badge dlv-badge--diproses' };
     case 'dikirim':
-      return { label: 'Dikirim', style: 'background:#ede9fe; color:#5b21b6; border:1px solid #c4b5fd;' };
+      return { label: 'Dikirim', cls: 'dlv-badge dlv-badge--dikirim' };
     case 'selesai':
-      return { label: 'Selesai', style: 'background:var(--ok-soft); color:#047857; border:1px solid #6ee7b7;' };
+      return { label: 'Selesai', cls: 'dlv-badge dlv-badge--selesai' };
     default:
-      return { label: statusKey || '-', style: 'background:var(--surface-2); color:var(--text-soft); border:1px solid var(--border);' };
+      return { label: statusKey || '-', cls: 'dlv-badge' };
   }
 }
 
@@ -141,84 +144,73 @@ function renderCard(entry) {
   const badge = getStatusBadge(entry.statusKey);
   const dlv = entry.delivery || {};
   const isPending = entry.kind === 'pending';
+  const hasWaPhone = Boolean(formatPhoneToWa(dlv.telepon));
 
   return `
-    <div data-dlv-card="${escapeHtml(entry.id)}" style="background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); box-shadow:var(--shadow); padding:14px 16px; display:flex; flex-direction:column; gap:10px;">
-      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">
-        <div style="min-width:0;">
-          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-            <strong style="font-size:15px; color:var(--text);">${escapeHtml(entry.noDokumen)}</strong>
-            <span style="display:inline-block; padding:2px 9px; border-radius:999px; font-size:11px; font-weight:700; ${badge.style}">
-              ${escapeHtml(badge.label)}
-            </span>
-            ${!isPending && dlv.noOrder ? `<span style="font-size:11px; color:var(--text-mute);">dari ${escapeHtml(dlv.noOrder)}</span>` : ''}
-          </div>
-          <div style="font-size:12px; color:var(--text-mute); margin-top:3px;">
+    <div class="dlv-card" data-dlv-card="${escapeHtml(entry.id)}">
+      <div class="dlv-card-main">
+        <div class="dlv-card-head">
+          <strong class="dlv-card-doc">${escapeHtml(entry.noDokumen)}</strong>
+          ${!isPending && dlv.noOrder ? `<span class="dlv-card-ref">dari ${escapeHtml(dlv.noOrder)}</span>` : ''}
+          <span class="dlv-card-time">
             ${escapeHtml(formatTanggalWaktu(entry.timestamp))}
             ${!isPending && entry.pembayaran.length ? ` &middot; Bayar: ${escapeHtml(entry.pembayaran.map(p => p.metode.toUpperCase()).join(', '))}` : ''}
-          </div>
+          </span>
         </div>
-        <div style="text-align:right; flex-shrink:0;">
-          <div style="font-size:18px; font-weight:800; color:var(--accent);">${formatRupiah(entry.totalTagihan)}</div>
-          <div style="font-size:11px; color:var(--text-mute);">
-            ${entry.ongkir > 0 ? `Termasuk ongkir ${formatRupiah(entry.ongkir)}` : 'Ongkir Rp 0'}
-          </div>
-        </div>
-      </div>
 
-      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px; padding:10px 12px; background:var(--surface-2); border:1px solid var(--border); border-radius:8px; font-size:13px;">
-        <div>
-          <div style="font-weight:700; color:var(--text);">${escapeHtml(dlv.nama || '-')}</div>
-          ${dlv.telepon ? `<div style="color:var(--text-soft); font-size:12px; margin-top:2px;">Telp/WA: ${escapeHtml(dlv.telepon)}</div>` : ''}
-          ${dlv.alamat ? `<div style="color:var(--text-soft); font-size:12px; margin-top:2px; line-height:1.4;">${escapeHtml(dlv.alamat)}</div>` : ''}
-        </div>
-        <div>
-          <div style="color:var(--text-soft); font-size:12px;">
-            <strong style="color:var(--text);">Kurir:</strong> ${escapeHtml(dlv.kurir || '-')}
+        <div class="dlv-card-customer">
+          <div class="dlv-card-name">${escapeHtml(dlv.nama || '-')}</div>
+          <div class="dlv-card-meta">
+            ${dlv.telepon ? `<span>Telp/WA: ${escapeHtml(dlv.telepon)}</span>` : ''}
+            ${dlv.kurir ? `<span>Kurir: ${escapeHtml(dlv.kurir)}</span>` : ''}
+            ${dlv.resi ? `<span>Resi: <span class="dlv-card-resi">${escapeHtml(dlv.resi)}</span></span>` : ''}
           </div>
-          ${dlv.resi ? `<div style="color:var(--text-soft); font-size:12px; margin-top:2px;"><strong style="color:var(--text);">Resi:</strong> <span style="font-family:monospace;">${escapeHtml(dlv.resi)}</span></div>` : ''}
-          ${dlv.catatan ? `<div style="color:var(--text-soft); font-size:12px; margin-top:2px;"><strong style="color:var(--text);">Catatan:</strong> ${escapeHtml(dlv.catatan)}</div>` : ''}
-          <div style="color:var(--text-soft); font-size:12px; margin-top:4px;">
-            <strong style="color:var(--text);">Item (${entry.items.length}):</strong> ${summarizeItems(entry.items)}
-          </div>
+          ${dlv.alamat ? `<div class="dlv-card-addr">${escapeHtml(dlv.alamat)}</div>` : ''}
+          ${dlv.catatan ? `<div class="dlv-card-note">Catatan: ${escapeHtml(dlv.catatan)}</div>` : ''}
         </div>
-      </div>
 
-      ${isPending ? `
-        <div style="display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap;">
-          <button type="button" class="secondary" data-dlv-action="invoice-pending" data-id="${escapeHtml(entry.id)}" style="padding:8px 14px; font-size:13px;">
-            Invoice
-          </button>
-          <button type="button" class="primary" data-dlv-action="lunasi" data-id="${escapeHtml(entry.id)}" style="padding:8px 16px; font-size:13px;">
-            Lunasi
-          </button>
-          <button type="button" class="secondary" data-dlv-action="batal" data-id="${escapeHtml(entry.id)}" style="padding:8px 14px; font-size:13px; color:var(--danger); border-color:#fca5a5;">
-            Batal
-          </button>
+        <div class="dlv-card-items">
+          <strong>Item (${entry.items.length}):</strong> ${summarizeItems(entry.items)}
         </div>
-      ` : `
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
-          <form data-dlv-status-form="${escapeHtml(entry.id)}" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; flex:1; min-width:260px;">
-            <select name="statusKirim" aria-label="Status kirim ${escapeHtml(entry.noDokumen)}" style="padding:7px 10px; font-size:12px; font-weight:600;">
+
+        ${!isPending ? `
+          <form class="dlv-card-status-form" data-dlv-status-form="${escapeHtml(entry.id)}">
+            <select name="statusKirim" aria-label="Status kirim ${escapeHtml(entry.noDokumen)}">
               <option value="diproses" ${entry.statusKey === 'diproses' ? 'selected' : ''}>Diproses</option>
               <option value="dikirim" ${entry.statusKey === 'dikirim' ? 'selected' : ''}>Dikirim</option>
               <option value="selesai" ${entry.statusKey === 'selesai' ? 'selected' : ''}>Selesai</option>
             </select>
-            <input type="text" name="resi" value="${escapeHtml(dlv.resi || '')}" placeholder="No. Resi (opsional)" style="padding:7px 10px; font-size:12px; min-width:160px; flex:1; max-width:240px;">
-            <button type="submit" class="secondary" style="padding:7px 12px; font-size:12px;">
-              Simpan Status
-            </button>
+            <input type="text" name="resi" value="${escapeHtml(dlv.resi || '')}" placeholder="No. Resi (opsional)">
+            <button type="submit" class="secondary">Simpan Status</button>
           </form>
-          <div style="display:flex; gap:8px; flex-shrink:0;">
-            <button type="button" class="secondary" data-dlv-action="invoice-paid" data-id="${escapeHtml(entry.id)}" style="padding:8px 14px; font-size:13px;">
-              Invoice
-            </button>
-            <button type="button" class="secondary" data-dlv-action="cetak" data-id="${escapeHtml(entry.id)}" style="padding:8px 14px; font-size:13px;">
-              Cetak
-            </button>
+        ` : ''}
+      </div>
+
+      <div class="dlv-card-aside">
+        <span class="${escapeHtml(badge.cls)}">${escapeHtml(badge.label)}</span>
+        <div class="dlv-card-total-wrap">
+          <div class="dlv-card-total num">${formatRupiah(entry.totalTagihan)}</div>
+          <div class="dlv-card-ongkir">
+            ${entry.ongkir > 0 ? `Termasuk ongkir ${formatRupiah(entry.ongkir)}` : 'Ongkir Rp 0'}
           </div>
         </div>
-      `}
+
+        <div class="dlv-card-actions">
+          ${isPending ? `
+            <button type="button" class="primary" data-dlv-action="lunasi" data-id="${escapeHtml(entry.id)}">Lunasi</button>
+            <button type="button" class="secondary" data-dlv-action="edit-order" data-id="${escapeHtml(entry.id)}">Edit Order</button>
+            <button type="button" class="secondary" data-dlv-action="invoice-pending" data-id="${escapeHtml(entry.id)}">Invoice</button>
+            <button type="button" class="secondary" data-dlv-action="label-pending" data-id="${escapeHtml(entry.id)}">Label 58mm</button>
+            ${hasWaPhone ? `<button type="button" class="secondary" data-dlv-action="wa-pending" data-id="${escapeHtml(entry.id)}">Buka WA</button>` : ''}
+            <button type="button" class="secondary dlv-btn-danger" data-dlv-action="batal" data-id="${escapeHtml(entry.id)}">Batal</button>
+          ` : `
+            <button type="button" class="secondary" data-dlv-action="invoice-paid" data-id="${escapeHtml(entry.id)}">Invoice</button>
+            <button type="button" class="secondary" data-dlv-action="label-paid" data-id="${escapeHtml(entry.id)}">Label 58mm</button>
+            ${hasWaPhone ? `<button type="button" class="secondary" data-dlv-action="wa-paid" data-id="${escapeHtml(entry.id)}">Buka WA</button>` : ''}
+            <button type="button" class="secondary" data-dlv-action="cetak" data-id="${escapeHtml(entry.id)}">Cetak</button>
+          `}
+        </div>
+      </div>
     </div>
   `;
 }
@@ -366,8 +358,24 @@ function renderFeedback() {
   }
 }
 
+async function loadTokoCached() {
+  try {
+    const tokoMeta = await getByKey('meta', 'toko');
+    if (tokoMeta?.value) {
+      cachedToko = { nama: 'Toko Saya', alamat: '', telp: '', rekening: '', ...tokoMeta.value };
+    }
+  } catch (err) {
+    console.warn('Gagal memuat profil toko:', err);
+  }
+  return cachedToko;
+}
+
 async function refreshData() {
-  cachedData = await listDeliverySemua({ includeBatal: false });
+  const [data] = await Promise.all([
+    listDeliverySemua({ includeBatal: false }),
+    loadTokoCached()
+  ]);
+  cachedData = data;
   renderFeedback();
   renderListBody();
 }
@@ -729,6 +737,40 @@ export async function showDeliveryList() {
         inlineFeedback = { type: 'ok', text: 'Pesanan yang diparkir dihapus.' };
         renderFeedback();
         renderListBody();
+      } else if (action === 'edit-order') {
+        if (typeof window.editPendingDeliveryOrder !== 'function') {
+          inlineFeedback = { type: 'error', text: 'Fungsi edit order tidak tersedia.' };
+          renderFeedback();
+          return;
+        }
+        await window.editPendingDeliveryOrder(id);
+      } else if (action === 'label-pending') {
+        const order = (await getPendingDelivery(id)) || cachedData.pending.find(o => o.id === id);
+        if (!order) {
+          inlineFeedback = { type: 'error', text: 'Order tidak ditemukan.' };
+          renderFeedback();
+          return;
+        }
+        await cetakLabelPengiriman(order);
+        inlineFeedback = { type: 'ok', text: `Label pengiriman 58mm untuk ${order.noOrder || order.id} dikirim.` };
+        renderFeedback();
+      } else if (action === 'wa-pending') {
+        const order = (await getPendingDelivery(id)) || cachedData.pending.find(o => o.id === id);
+        if (!order) {
+          inlineFeedback = { type: 'error', text: 'Order tidak ditemukan.' };
+          renderFeedback();
+          return;
+        }
+        const phone = order.delivery?.telepon;
+        if (!formatPhoneToWa(phone)) {
+          inlineFeedback = { type: 'error', text: 'Nomor telepon/WA pelanggan tidak valid.' };
+          renderFeedback();
+          return;
+        }
+        const url = buildWaUrl(phone, buildWaOrderMessage(order, cachedToko));
+        window.open(url, '_blank', 'noopener,noreferrer');
+        inlineFeedback = { type: 'ok', text: `Membuka WhatsApp untuk ${order.delivery?.nama || order.noOrder || 'pelanggan'}.` };
+        renderFeedback();
       } else if (action === 'invoice-pending') {
         const order = (await getPendingDelivery(id)) || cachedData.pending.find(o => o.id === id);
         if (!order) {
@@ -761,6 +803,33 @@ export async function showDeliveryList() {
           return;
         }
         await showInvoiceModal(sale, { onCetakStruk: () => cetakStruk(sale) });
+      } else if (action === 'label-paid') {
+        const sale = (await getPenjualan(id)) || cachedData.paid.find(s => s.id === id);
+        if (!sale) {
+          inlineFeedback = { type: 'error', text: 'Transaksi tidak ditemukan.' };
+          renderFeedback();
+          return;
+        }
+        await cetakLabelPengiriman(sale);
+        inlineFeedback = { type: 'ok', text: `Label pengiriman 58mm untuk ${sale.noStruk || sale.id} dikirim.` };
+        renderFeedback();
+      } else if (action === 'wa-paid') {
+        const sale = (await getPenjualan(id)) || cachedData.paid.find(s => s.id === id);
+        if (!sale) {
+          inlineFeedback = { type: 'error', text: 'Transaksi tidak ditemukan.' };
+          renderFeedback();
+          return;
+        }
+        const phone = sale.delivery?.telepon;
+        if (!formatPhoneToWa(phone)) {
+          inlineFeedback = { type: 'error', text: 'Nomor telepon/WA pelanggan tidak valid.' };
+          renderFeedback();
+          return;
+        }
+        const url = buildWaUrl(phone, buildWaOrderMessage(sale, cachedToko));
+        window.open(url, '_blank', 'noopener,noreferrer');
+        inlineFeedback = { type: 'ok', text: `Membuka WhatsApp untuk ${sale.delivery?.nama || sale.noStruk || 'pelanggan'}.` };
+        renderFeedback();
       } else if (action === 'cetak') {
         const sale = (await getPenjualan(id)) || cachedData.paid.find(s => s.id === id);
         if (!sale) {

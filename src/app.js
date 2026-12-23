@@ -4,6 +4,7 @@ import { getShiftTerbuka } from './services/shiftService.js';
 import { initKasirUI } from './ui/kasir.js';
 import './ui/riwayat-penjualan.js'; // expose window.showRiwayatPenjualan
 import './ui/delivery-list.js'; // expose window.showDeliveryList
+import { initPelangganUI } from './ui/pelanggan.js';
 import { initProdukUI } from './ui/produk.js';
 import { initBarangMasukUI } from './ui/barang-masuk.js';
 import { initStokUI } from './ui/stok.js';
@@ -35,6 +36,7 @@ window.setDesktopUpdateAvailable = showDesktopUpdatePill;
 
 const TAB_TITLES = {
   kasir: 'Kasir',
+  pelanggan: 'Pelanggan',
   produk: 'Produk',
   'barang-masuk': 'Barang Masuk',
   stok: 'Stok',
@@ -179,6 +181,7 @@ function initTabs() {
       if (titleEl) titleEl.textContent = TAB_TITLES[target] || 'Kasir';
 
       if (target === 'kasir') initKasirUI();
+      if (target === 'pelanggan') initPelangganUI();
       if (target === 'produk') initProdukUI();
       if (target === 'barang-masuk') initBarangMasukUI();
       if (target === 'stok') initStokUI();

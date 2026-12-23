@@ -1,5 +1,5 @@
 // Service Worker — cache offline
-const CACHE_NAME = 'pos-retail-v20261223-14';
+const CACHE_NAME = 'pos-retail-v20261223-15';
 
 // Detect base path (GitHub Pages = /repo-name/, localhost = /)
 const BASE = self.location.pathname.replace(/\/sw\.js$/, '/');
@@ -60,7 +60,12 @@ const ASSETS = [
   `${BASE}src/ui/numeric-input.js`,
   `${BASE}src/core/checkout.js`,
   `${BASE}src/core/importProduk.js`,
-  `${BASE}src/core/importPelanggan.js`
+  `${BASE}src/core/importPelanggan.js`,
+  `${BASE}src/core/wholesale.js`,
+  `${BASE}src/core/whatsapp.js`,
+  `${BASE}src/core/productSearch.js`,
+  `${BASE}src/core/shippingLabel.js`,
+  `${BASE}src/ui/pelanggan.js`
 ];
 
 // Install — cache semua file

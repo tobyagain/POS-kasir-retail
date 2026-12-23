@@ -262,12 +262,20 @@ function wrapText(ctx, text, maxWidth) {
 /**
  * Render `invoiceData` ke elemen `<canvas>` 540px logis (scale 2x -> 1080px).
  * Melakukan measure pass lebih dulu agar tinggi dinamis & teks panjang tidak terpotong.
+ * Mendukung `options.logoImage` opsional (Image/HTMLImageElement/Canvas yang sudah termuat).
  */
-export function renderInvoiceCanvas(invoiceData) {
+export function renderInvoiceCanvas(invoiceData, options = {}) {
   const canvas = document.createElement('canvas');
   canvas.width = LOGICAL_WIDTH * SCALE;
   canvas.height = 400 * SCALE;
   const ctx = canvas.getContext('2d');
+
+  const logoImage = options && options.logoImage ? options.logoImage : null;
+  const hasLogo = Boolean(logoImage && logoImage.width > 0 && logoImage.height > 0);
+  const logoSize = 42;
+  const logoGap = 10;
+  const logoOffset = hasLogo ? logoSize + logoGap : 0; // 52px -> text di PADDING + 52
+  const headerTextX = PADDING + logoOffset;
 
   const contentW = LOGICAL_WIDTH - PADDING * 2;
   const isLunas = invoiceData.statusBayar === 'lunas';
@@ -282,7 +290,7 @@ export function renderInvoiceCanvas(invoiceData) {
   ctx.font = `700 12px ${FONT_FAMILY}`;
   const badgeW = Math.ceil(ctx.measureText(badgeText).width + 26);
   const badgeH = 28;
-  const headerTextW = contentW - badgeW - 14;
+  const headerTextW = contentW - badgeW - 14 - logoOffset;
 
   const storeNameLines = measure(`800 22px ${FONT_FAMILY}`, invoiceData.toko.nama, headerTextW);
   const storeAddrLines = invoiceData.toko.alamat
@@ -320,6 +328,7 @@ export function renderInvoiceCanvas(invoiceData) {
   y += 24; // top padding
   const headerH = Math.max(
     badgeH + 6,
+    hasLogo ? logoSize : 0,
     storeNameLines.length * 27 + (storeAddrLines.length ? 4 + storeAddrLines.length * 17 : 0) + (storeTelpLines.length ? 2 + storeTelpLines.length * 17 : 0)
   );
   y += headerH + 18;
@@ -391,11 +400,35 @@ export function renderInvoiceCanvas(invoiceData) {
 
   let cy = 32;
 
-  // Header toko (kiri)
+  // Logo toko opsional (kiri atas, 42x42 rounded-rect)
+  if (hasLogo) {
+    ctx.save();
+    drawRoundedRect(ctx, PADDING, cy, logoSize, logoSize, 8);
+    ctx.fillStyle = COLORS.bg;
+    ctx.fill();
+    ctx.clip();
+
+    const scale = Math.min(logoSize / logoImage.width, logoSize / logoImage.height);
+    const drawW = logoImage.width * scale;
+    const drawH = logoImage.height * scale;
+    const drawX = PADDING + (logoSize - drawW) / 2;
+    const drawY = cy + (logoSize - drawH) / 2;
+    ctx.drawImage(logoImage, drawX, drawY, drawW, drawH);
+    ctx.restore();
+
+    ctx.save();
+    drawRoundedRect(ctx, PADDING, cy, logoSize, logoSize, 8);
+    ctx.strokeStyle = COLORS.border;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Header toko (kiri, geser ke PADDING + 52 bila ada logo)
   ctx.fillStyle = COLORS.textPrimary;
   ctx.font = `800 22px ${FONT_FAMILY}`;
   for (const line of storeNameLines) {
-    ctx.fillText(line, PADDING, cy);
+    ctx.fillText(line, headerTextX, cy);
     cy += 27;
   }
   if (storeAddrLines.length) {
@@ -403,7 +436,7 @@ export function renderInvoiceCanvas(invoiceData) {
     ctx.fillStyle = COLORS.textMuted;
     ctx.font = `400 12.5px ${FONT_FAMILY}`;
     for (const line of storeAddrLines) {
-      ctx.fillText(line, PADDING, cy);
+      ctx.fillText(line, headerTextX, cy);
       cy += 17;
     }
   }
@@ -412,7 +445,7 @@ export function renderInvoiceCanvas(invoiceData) {
     ctx.fillStyle = COLORS.textSecondary;
     ctx.font = `500 12.5px ${FONT_FAMILY}`;
     for (const line of storeTelpLines) {
-      ctx.fillText(line, PADDING, cy);
+      ctx.fillText(line, headerTextX, cy);
       cy += 17;
     }
   }
