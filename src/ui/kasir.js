@@ -1,4 +1,4 @@
-// UI Kasir — Spacious OlseraPOS-style workspace, pop-up Pelanggan & Checkout, keyboard-first
+// UI Kasir — Olsera POS V2 Layout (auto-delivery, action icon strip, kategori bawah, keyboard-first)
 import { cariByBarcode, listProduk } from '../services/productService.js';
 import { simpanPenjualan, getPenjualan } from '../services/saleService.js';
 import { getShiftTerbuka } from '../services/shiftService.js';
@@ -16,6 +16,7 @@ import { escapeHtml, formatRupiah, showToast } from './utils.js';
 
 const PREF_CART_SIDE = 'pos_kasir_cart_side';
 const PREF_CATALOG_VIEW = 'pos_kasir_catalog_view';
+const DISKON_MODAL_ID = 'diskon-nota-modal';
 
 function readCartSidePref() {
   try {
@@ -45,6 +46,11 @@ function saveCatalogViewPref(view) {
   }
 }
 
+function formatHargaRingkas(val) {
+  const n = Math.round(Number(val) || 0);
+  return n.toLocaleString('id-ID');
+}
+
 function createEmptyDeliveryForm() {
   return {
     customerId: null,
@@ -67,6 +73,7 @@ let activeCartIndex = -1;
 let lastSaleId = null;
 let kasirRendered = false;
 let quickActionBusy = false;
+let diskonNota = 0;
 let hideZeroStock = (() => {
   try {
     return typeof localStorage !== 'undefined' && localStorage.getItem('pos_hide_zero_stock') === '1';
@@ -75,11 +82,31 @@ let hideZeroStock = (() => {
   }
 })();
 let catalogView = readCatalogViewPref(); // 'grid' | 'list'
-let cartSide = readCartSidePref(); // 'left' (default ala OlseraPOS) | 'right'
+let cartSide = readCartSidePref(); // 'left' (default ala OlseraPOS V2) | 'right'
 
-// State Delivery (dipertahankan saat pindah tab & di-reset saat resetKeranjang / ganti shift)
-let orderMode = 'walkin'; // 'walkin' | 'delivery'
+// State Delivery (otomatis aktif saat pelanggan + alamat atau ongkir > 0 diisi)
 let deliveryForm = createEmptyDeliveryForm();
+
+function isDeliveryActive() {
+  const hasCustomerAndAddr = Boolean(
+    String(deliveryForm.nama || '').trim() && String(deliveryForm.alamat || '').trim()
+  );
+  const hasOngkir = Number(deliveryForm.ongkir || 0) > 0;
+  return hasCustomerAndAddr || hasOngkir;
+}
+
+function hasAnyCustomerDraft() {
+  return Boolean(
+    deliveryForm.customerId ||
+    String(deliveryForm.nama || '').trim() ||
+    String(deliveryForm.alamat || '').trim() ||
+    Number(deliveryForm.ongkir || 0) > 0
+  );
+}
+
+function getOrderMode() {
+  return isDeliveryActive() ? 'delivery' : 'walkin';
+}
 
 async function loadMetodeBayarAktif() {
   const saved = (await getByKey('meta', 'metodeBayarAktif'))?.value;
@@ -108,7 +135,7 @@ export async function initKasirUI() {
     keranjang = [];
     lastSaleId = null;
     activeKategori = '';
-    orderMode = 'walkin';
+    diskonNota = 0;
     deliveryForm = createEmptyDeliveryForm();
     shiftAktif = shiftTerbaru;
   }
@@ -122,10 +149,10 @@ export async function initKasirUI() {
     const kasirRoot = document.getElementById('kasir-root');
     if (kasirRoot) kasirRoot.classList.toggle('kasir-layout--cart-right', cartSide === 'right');
     bindKasirPanelDelegation();
-    bindNumericInput(document.getElementById('input-diskon-nota'));
-    syncDeliveryUI();
+    syncHeaderCustomerUI();
     syncCatalogViewUI();
-    renderCategoryChips();
+    syncStockFilterUI();
+    renderCategoryPanel();
     renderProdukGrid(document.getElementById('input-search-produk')?.value.trim().toLowerCase() || '');
     renderKeranjang();
     refreshDeliveryBadge();
@@ -155,10 +182,11 @@ function bindKasirPanelDelegation() {
 
     if (action === 'riwayat') window.showRiwayatPenjualan();
     if (action === 'delivery-list') window.showDeliveryList?.();
-    if (action === 'mode-walkin') setOrderMode('walkin');
-    if (action === 'mode-delivery') setOrderMode('delivery');
-    if (action === 'open-delivery-modal') openDeliveryModal();
+    if (action === 'open-customer') openDeliveryModal();
+    if (action === 'open-ongkir') openDeliveryModal({ focusField: 'ongkir' });
     if (action === 'clear-delivery') clearDeliveryForm();
+    if (action === 'open-diskon') openDiskonNotaModal();
+    if (action === 'preview-invoice') previewDraftInvoice();
     if (action === 'open-checkout') openCheckout();
     if (action === 'quick-exact-cash') bayarTunaiUangPasInstan();
     if (action === 'quick-pending-delivery') simpanPendingDeliveryCepat();
@@ -168,12 +196,25 @@ function bindKasirPanelDelegation() {
     if (action === 'edit-item') openEditItem(index);
     if (action === 'qty-minus') ubahQty(index, -1);
     if (action === 'qty-plus') ubahQty(index, 1);
+    if (action === 'toggle-zero-stock') {
+      hideZeroStock = !hideZeroStock;
+      try {
+        localStorage.setItem('pos_hide_zero_stock', hideZeroStock ? '1' : '0');
+      } catch {
+        // Abaikan jika storage dibatasi
+      }
+      selectedResultIndex = -1;
+      syncStockFilterUI();
+      const q = document.getElementById('input-search-produk')?.value.trim().toLowerCase() || '';
+      renderProdukGrid(q);
+    }
     if (action === 'catalog-view') {
       setCatalogView(btn.dataset.view === 'list' ? 'list' : 'grid');
     }
     if (action === 'filter-kategori') {
       activeKategori = btn.dataset.kategori || '';
-      renderCategoryChips();
+      selectedResultIndex = -1;
+      renderCategoryPanel();
       const q = document.getElementById('input-search-produk')?.value.trim().toLowerCase() || '';
       renderProdukGrid(q);
     }
@@ -205,103 +246,169 @@ function renderGuardShift() {
 async function renderKasir() {
   const container = document.querySelector('[data-panel="kasir"]');
   container.innerHTML = `
-    <div id="kasir-root" class="kasir-layout ${cartSide === 'right' ? 'kasir-layout--cart-right' : ''}">
-      <!-- KIRI (default ala OlseraPOS): PANEL PESANAN / KERANJANG -->
-      <div id="kasir-cart-col" class="kasir-col kasir-cart-col kasir-right-col">
-        <!-- 1. Bar Atas (~42px) -->
-        <div class="kasir-topbar">
-          <div class="kasir-mode-toggle" role="tablist" aria-label="Tipe Order">
-            <button type="button" role="tab" id="btn-mode-walkin" data-action="mode-walkin" class="kasir-mode-btn active" aria-selected="true">
-              Toko
+    <div id="kasir-root" class="kasir-layout kasir-layout--olsera ${cartSide === 'right' ? 'kasir-layout--cart-right' : ''}">
+      <!-- PANEL KIRI (~400px, default ala Olsera POS V2): KERANJANG & AKSI -->
+      <div id="kasir-cart-col" class="kasir-col kasir-cart-col kasir-olsera-cart-col">
+        <div class="kasir-olsera-sheet">
+          <!-- 1. Header 1 baris (~44px) -->
+          <div class="kasir-olsera-head">
+            <button
+              type="button"
+              id="btn-olsera-customer"
+              class="kasir-olsera-icon-btn"
+              data-action="open-customer"
+              title="Daftar Pelanggan &amp; Delivery (F3)"
+              aria-label="Daftar Pelanggan &amp; Delivery">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                <circle cx="12" cy="7" r="4"></circle>
+              </svg>
             </button>
-            <button type="button" role="tab" id="btn-mode-delivery" data-action="mode-delivery" class="kasir-mode-btn" aria-selected="false" title="Toggle Toko / Delivery (Ctrl+D / Alt+D)">
-              Delivery <span class="shortcut-hint">Ctrl+D</span>
+
+            <div id="kasir-order-title-slot" class="kasir-olsera-title-slot"></div>
+
+            <button
+              type="button"
+              class="kasir-olsera-icon-btn"
+              data-action="reset-keranjang"
+              title="Pesanan Baru (Ctrl+N)"
+              aria-label="Pesanan Baru">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="12" y1="5" x2="12" y2="19"></line>
+                <line x1="5" y1="12" x2="19" y2="12"></line>
+              </svg>
             </button>
           </div>
-          <button type="button" class="secondary btn-sm kasir-topbar-btn" data-action="delivery-list" title="Daftar Delivery / Pending Order (Ctrl+L / Alt+L)">
-            Delivery
-            <span id="badge-pending-delivery" class="dlv-badge-count" style="display:none;">0</span>
-          </button>
-          <button type="button" class="secondary btn-sm kasir-topbar-btn" data-action="riwayat" title="Riwayat Penjualan (Ctrl+H / Alt+H)">
-            Riwayat
-          </button>
-        </div>
 
-        <!-- 2. Strip Pelanggan Delivery (HANYA muncul saat mode Delivery) -->
-        <div id="delivery-strip-wrap" style="display:none; flex-shrink:0;"></div>
+          <!-- 2. Header Tabel Gelap Kontras -->
+          <div class="kasir-olsera-thead" aria-hidden="true">
+            <span class="kot-item">Item</span>
+            <span class="kot-qty">Qty</span>
+            <span class="kot-total">Jumlah</span>
+          </div>
 
-        <!-- 3. Daftar Item Keranjang (flex: 1 PENUH) -->
-        <div id="kasir-cart-zone" class="kasir-zone kasir-cart-zone">
-          <div class="kasir-cart-head">
-            <div style="display:flex; align-items:center; gap:7px;">
-              <span class="kasir-section-title">Keranjang</span>
-              <span id="cart-summary-badge" class="badge badge-neutral">0 item</span>
+          <!-- 3. Area Item Keranjang + Ringkasan Tipis (flex: 1 putih bersih) -->
+          <div class="kasir-olsera-body">
+            <div id="keranjang-content" class="kasir-cart-scroll" tabindex="-1" aria-label="Daftar item pesanan"></div>
+
+            <div id="kasir-olsera-meta" class="kasir-olsera-meta">
+              <div class="kom-row">
+                <span>Jumlah Item</span>
+                <span id="label-jumlah-item" class="num kom-val">0</span>
+              </div>
+              <div id="row-summary-diskon" class="kom-row" style="display:none;">
+                <span>Diskon Nota</span>
+                <span id="label-summary-diskon" class="num kom-val kom-val--warn">-Rp 0</span>
+              </div>
+              <div id="row-summary-ongkir" class="kom-row" style="display:none;">
+                <span>Ongkos Kirim</span>
+                <span id="label-summary-ongkir" class="num kom-val kom-val--accent">Rp 0</span>
+              </div>
+              <div class="kom-row kom-row--kasir">
+                <span>Dilayani Oleh</span>
+                <span id="label-dilayani-oleh" class="kom-val">${escapeHtml(shiftAktif?.kasir || '-')}</span>
+              </div>
             </div>
-            <span class="kasir-cart-tip" title="Klik item untuk ubah qty, harga, atau diskon (F6)">Klik item: edit <span class="shortcut-hint">F6</span></span>
           </div>
 
-          <div id="keranjang-content" class="kasir-cart-scroll"></div>
-        </div>
-
-        <!-- 4. Footer Keranjang (menempel bawah) -->
-        <div class="kasir-zone kasir-footer">
-          <div id="kasir-inline-error" class="inline-error" style="display:none; margin-bottom:8px;"></div>
-
-          <div class="kasir-summary-row">
-            <span>Subtotal Barang</span>
-            <span id="label-subtotal-barang" class="num" style="font-weight:700; color:var(--text);">Rp 0</span>
-          </div>
-          <div class="kasir-summary-row">
-            <label for="input-diskon-nota" style="margin:0; font-weight:600; color:var(--text-soft);">Diskon Nota <span class="shortcut-hint">F7</span></label>
-            <input type="text" inputmode="numeric" id="input-diskon-nota" value="0" class="num kasir-diskon-input">
-          </div>
-          <div id="row-summary-ongkir" class="kasir-summary-row" style="display:none;">
-            <span>Ongkir</span>
-            <span id="label-summary-ongkir" class="num" style="font-weight:700; color:var(--text);">Rp 0</span>
-          </div>
-
-          <div class="kasir-total-box">
-            <span class="kasir-total-label">TOTAL</span>
-            <span id="label-total" class="num kasir-total-value">Rp 0</span>
-          </div>
-
-          <div id="after-sale-actions" style="display:none; margin-bottom:7px;">
+          <!-- Error & Cetak Ulang (hanya tampil bila perlu) -->
+          <div id="kasir-inline-error" class="inline-error kasir-olsera-error" style="display:none;"></div>
+          <div id="after-sale-actions" class="kasir-olsera-reprint-wrap" style="display:none;">
             <button type="button" data-action="cetak-ulang" class="kasir-reprint-btn" title="Cetak Ulang Struk Terakhir (F10 / Ctrl+P)">
               Cetak Ulang Struk Terakhir <span class="shortcut-hint">F10 / Ctrl+P</span>
             </button>
           </div>
 
-          <button type="button" data-action="open-checkout" id="btn-checkout" class="primary kasir-btn-pay">
-            BAYAR <span class="shortcut-hint shortcut-hint--invert">F9 / F12</span>
+          <!-- 4. Action Icon Strip Bulat ala Olsera POS V2 -->
+          <div class="kasir-action-strip" role="toolbar" aria-label="Aksi pesanan">
+            <div class="kasir-action-strip-left">
+              <button type="button" class="kasir-circle-action" data-action="delivery-list" title="Order Pending / Delivery (Ctrl+L)">
+                <span class="kasir-circle-icon">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                    <polyline points="14 2 14 8 20 8"></polyline>
+                    <line x1="12" y1="18" x2="12" y2="12"></line>
+                    <line x1="9" y1="15" x2="15" y2="15"></line>
+                  </svg>
+                  <span id="badge-pending-delivery" class="kasir-circle-badge" style="display:none;">0</span>
+                </span>
+                <span class="kasir-circle-label">Pending</span>
+              </button>
+
+              <button type="button" class="kasir-circle-action" data-action="riwayat" title="Riwayat Penjualan (Ctrl+H)">
+                <span class="kasir-circle-icon">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 3v5h5"></path>
+                    <path d="M3.05 13A9 9 0 1 0 6 5.3L3 8"></path>
+                    <path d="M12 7v5l4 2"></path>
+                  </svg>
+                </span>
+                <span class="kasir-circle-label">Riwayat</span>
+              </button>
+
+              <button type="button" id="btn-action-diskon" class="kasir-circle-action" data-action="open-diskon" title="Diskon Pesanan (F7)">
+                <span class="kasir-circle-icon">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="19" y1="5" x2="5" y2="19"></line>
+                    <circle cx="6.5" cy="6.5" r="2.5"></circle>
+                    <circle cx="17.5" cy="17.5" r="2.5"></circle>
+                  </svg>
+                </span>
+                <span class="kasir-circle-label">Diskon</span>
+              </button>
+
+              <button type="button" id="btn-action-ongkir" class="kasir-circle-action" data-action="open-ongkir" title="Ongkos Kirim &amp; Pelanggan (F8)">
+                <span class="kasir-circle-icon">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="1" y="3" width="15" height="13"></rect>
+                    <polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon>
+                    <circle cx="5.5" cy="18.5" r="2.5"></circle>
+                    <circle cx="18.5" cy="18.5" r="2.5"></circle>
+                  </svg>
+                </span>
+                <span class="kasir-circle-label">Ongkir</span>
+              </button>
+
+              <button type="button" class="kasir-circle-action" data-action="preview-invoice" title="Preview / Salin Invoice PNG Draft">
+                <span class="kasir-circle-icon">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"></path>
+                    <path d="M8 7h8"></path>
+                    <path d="M8 11h8"></path>
+                    <path d="M8 15h5"></path>
+                  </svg>
+                </span>
+                <span class="kasir-circle-label">Invoice</span>
+              </button>
+            </div>
+
+            <button type="button" class="kasir-circle-action kasir-circle-action--danger" data-action="reset-keranjang" title="Void / Hapus Keranjang (Ctrl+N)">
+              <span class="kasir-circle-icon kasir-circle-icon--danger">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="18" y1="6" x2="6" y2="18"></line>
+                  <line x1="6" y1="6" x2="18" y2="18"></line>
+                </svg>
+              </span>
+              <span class="kasir-circle-label">Void</span>
+            </button>
+          </div>
+
+          <!-- 5. Tombol BAYAR HIJAU RAKSASA -->
+          <button type="button" data-action="open-checkout" id="btn-checkout" class="kasir-btn-pay-olsera" title="Lakukan Pembayaran (Ctrl+Z / F9 / F12)">
+            <span id="label-total" class="num kasir-btn-pay-amount">Rp 0</span>
+            <span class="kasir-btn-pay-hint">BAYAR &middot; Ctrl+Z / F12</span>
           </button>
-
-          <div id="kasir-sub-actions-walkin" class="kasir-sub-actions">
-            <button type="button" class="secondary kasir-sub-btn kasir-sub-btn--ok" data-action="quick-exact-cash" id="btn-quick-exact-cash" title="1-klik bayar tunai uang pas (Shift+F8)">
-              Uang Pas <span class="shortcut-hint">Shift+F8</span>
-            </button>
-            <button type="button" class="secondary kasir-sub-btn" data-action="reset-keranjang" title="Transaksi Baru (Ctrl+N / Alt+N)">
-              Baru <span class="shortcut-hint">Ctrl+N</span>
-            </button>
-          </div>
-
-          <div id="kasir-sub-actions-delivery" class="kasir-sub-actions" style="display:none;">
-            <button type="button" class="secondary kasir-sub-btn kasir-sub-btn--warn" data-action="quick-pending-delivery" id="btn-quick-pending-delivery" title="Simpan pending &amp; buka invoice PNG (F11 / Ctrl+S)">
-              Pending &amp; Invoice <span class="shortcut-hint">F11</span>
-            </button>
-            <button type="button" class="secondary kasir-sub-btn" data-action="reset-keranjang" title="Transaksi Baru (Ctrl+N / Alt+N)">
-              Baru <span class="shortcut-hint">Ctrl+N</span>
-            </button>
-          </div>
         </div>
       </div>
 
-      <!-- KANAN (default ala OlseraPOS): KATALOG PRODUK (GRID / LIST) -->
-      <div id="kasir-catalog-col" class="kasir-col kasir-catalog-col">
-        <div class="kasir-zone" style="padding:12px;">
-          <div class="kasir-search-row">
-            <div class="search-wrap">
+      <!-- PANEL KANAN (~68-72%): KATALOG PRODUK + KATEGORI DI BAWAH -->
+      <div id="kasir-catalog-col" class="kasir-col kasir-catalog-col kasir-olsera-catalog-col">
+        <div class="kasir-olsera-catalog-card">
+          <!-- Top Bar Katalog -->
+          <div class="kasir-olsera-catalog-top">
+            <div class="search-wrap kasir-olsera-search-wrap">
               <span class="search-icon" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                   <circle cx="11" cy="11" r="8"></circle>
                   <path d="m21 21-4.3-4.3"></path>
                 </svg>
@@ -309,11 +416,12 @@ async function renderKasir() {
               <input
                 type="text"
                 id="input-search-produk"
-                placeholder="Scan barcode atau ketik nama / SKU produk…"
+                placeholder="Cari produk atau scan barcode… (F4 / F5)"
                 autofocus>
             </div>
+
             <div class="view-toggle" role="group" aria-label="Tampilan katalog">
-              <button type="button" id="btn-view-grid" class="view-toggle-btn ${catalogView === 'grid' ? 'active' : ''}" data-action="catalog-view" data-view="grid" title="Tampilan Grid (F3)" aria-label="Tampilan Grid" aria-pressed="${catalogView === 'grid'}">
+              <button type="button" id="btn-view-grid" class="view-toggle-btn ${catalogView === 'grid' ? 'active' : ''}" data-action="catalog-view" data-view="grid" title="Tampilan Grid (Ctrl+G)" aria-label="Tampilan Grid" aria-pressed="${catalogView === 'grid'}">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <rect x="3" y="3" width="7" height="7" rx="1"></rect>
                   <rect x="14" y="3" width="7" height="7" rx="1"></rect>
@@ -321,7 +429,7 @@ async function renderKasir() {
                   <rect x="14" y="14" width="7" height="7" rx="1"></rect>
                 </svg>
               </button>
-              <button type="button" id="btn-view-list" class="view-toggle-btn ${catalogView === 'list' ? 'active' : ''}" data-action="catalog-view" data-view="list" title="Tampilan List (F3)" aria-label="Tampilan List" aria-pressed="${catalogView === 'list'}">
+              <button type="button" id="btn-view-list" class="view-toggle-btn ${catalogView === 'list' ? 'active' : ''}" data-action="catalog-view" data-view="list" title="Tampilan List (Ctrl+G)" aria-label="Tampilan List" aria-pressed="${catalogView === 'list'}">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <line x1="8" y1="6" x2="21" y2="6"></line>
                   <line x1="8" y1="12" x2="21" y2="12"></line>
@@ -332,28 +440,28 @@ async function renderKasir() {
                 </svg>
               </button>
             </div>
-            <label class="stock-filter-toggle" title="Sembunyikan produk dengan stok 0">
-              <input type="checkbox" id="toggle-hide-zero-stock" ${hideZeroStock ? 'checked' : ''}>
-              <span>Sembunyikan stok 0</span>
-            </label>
-          </div>
-          <div class="kasir-shortcut-bar">
-            <span><span class="shortcut-hint">F2</span> cari</span>
-            <span><span class="shortcut-hint">F3</span> grid/list</span>
-            <span><span class="shortcut-hint">↑↓ Enter</span> tambah</span>
-            <span><span class="shortcut-hint">F4</span> pelanggan</span>
-            <span><span class="shortcut-hint">F6</span> edit item</span>
-            <span><span class="shortcut-hint">F9/F12</span> bayar</span>
-            <span><span class="shortcut-hint">Esc</span> bersih</span>
-          </div>
-          <div class="kasir-cat-row" id="kasir-cat-row">
-            <div id="kasir-category-chips" class="chip-bar"></div>
-            <select id="kasir-category-select" class="cat-more-select" style="display:none;" aria-label="Kategori lainnya"></select>
-          </div>
-        </div>
 
-        <div id="produk-panel" class="kasir-zone" style="padding:12px; flex:1; overflow-y:auto; min-height:0;">
-          <div id="produk-grid" class="${catalogView === 'list' ? 'produk-list-wrap' : 'produk-grid'}"></div>
+            <button
+              type="button"
+              id="btn-toggle-zero-stock"
+              class="kasir-filter-icon-btn ${hideZeroStock ? 'active' : ''}"
+              data-action="toggle-zero-stock"
+              title="Filter stok &gt; 0 (sembunyikan stok kosong)"
+              aria-label="Sembunyikan produk stok 0"
+              aria-pressed="${hideZeroStock}">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
+              </svg>
+            </button>
+          </div>
+
+          <!-- Area Produk (scrollable, latar netral/aksen lembut) -->
+          <div id="produk-panel" class="kasir-olsera-produk-area" tabindex="-1" aria-label="Daftar produk">
+            <div id="produk-grid" class="${catalogView === 'list' ? 'produk-list-wrap' : 'produk-grid produk-grid--olsera'}"></div>
+          </div>
+
+          <!-- Panel Kategori Permanen di BAWAH Katalog -->
+          <div id="kasir-category-panel" class="kasir-cat-bottom" aria-label="Filter kategori produk"></div>
         </div>
       </div>
     </div>
@@ -361,67 +469,52 @@ async function renderKasir() {
 
   bindKasirPanelDelegation();
   bindKasirInputs();
-  bindNumericInput(document.getElementById('input-diskon-nota'));
-  syncDeliveryUI();
+  syncHeaderCustomerUI();
   syncCatalogViewUI();
-  renderCategoryChips();
+  syncStockFilterUI();
+  renderCategoryPanel();
   renderProdukGrid();
   renderKeranjang();
   refreshDeliveryBadge();
 }
 
-function renderCategoryChips() {
-  const row = document.getElementById('kasir-cat-row');
-  const bar = document.getElementById('kasir-category-chips');
-  const select = document.getElementById('kasir-category-select');
-  if (!bar) return;
+function syncStockFilterUI() {
+  const btn = document.getElementById('btn-toggle-zero-stock');
+  if (!btn) return;
+  btn.classList.toggle('active', hideZeroStock);
+  btn.setAttribute('aria-pressed', String(hideZeroStock));
+  btn.title = hideZeroStock
+    ? 'Filter aktif: hanya stok > 0 (klik untuk tampilkan semua)'
+    : 'Filter stok > 0 (sembunyikan stok kosong)';
+}
 
-  const counts = new Map();
-  for (const p of produkList) {
-    const c = (p.kategori || '').trim();
-    if (!c) continue;
-    counts.set(c, (counts.get(c) || 0) + 1);
-  }
-  const sortedCats = Array.from(counts.keys()).sort((a, b) => {
-    const diff = counts.get(b) - counts.get(a);
-    return diff !== 0 ? diff : a.localeCompare(b);
-  });
+function renderCategoryPanel() {
+  const panel = document.getElementById('kasir-category-panel');
+  if (!panel) return;
 
-  if (sortedCats.length <= 1) {
-    bar.innerHTML = '';
-    if (select) select.style.display = 'none';
-    if (row) row.style.display = 'none';
+  const uniqueCats = Array.from(
+    new Set(produkList.map(p => (p.kategori || '').trim()).filter(Boolean))
+  ).sort((a, b) => a.localeCompare(b, 'id'));
+
+  if (uniqueCats.length === 0) {
+    panel.style.display = 'none';
+    panel.innerHTML = '';
     return;
   }
 
-  if (row) row.style.display = 'flex';
-  const TOP_LIMIT = 6;
-  const topCats = sortedCats.slice(0, TOP_LIMIT);
-  const extraCats = sortedCats.slice(TOP_LIMIT);
-
-  bar.innerHTML = [
-    `<button type="button" class="chip ${activeKategori === '' ? 'active' : ''}" data-action="filter-kategori" data-kategori="">Semua (${produkList.length})</button>`,
-    ...topCats.map((c) => `<button type="button" class="chip ${activeKategori === c ? 'active' : ''}" data-action="filter-kategori" data-kategori="${escapeHtml(c)}">${escapeHtml(c)}</button>`)
+  panel.style.display = 'grid';
+  panel.innerHTML = [
+    `<button type="button" class="kasir-cat-btn ${activeKategori === '' ? 'active' : ''}" data-action="filter-kategori" data-kategori="">Semua Kategori</button>`,
+    ...uniqueCats.map(c =>
+      `<button type="button" class="kasir-cat-btn ${activeKategori === c ? 'active' : ''}" data-action="filter-kategori" data-kategori="${escapeHtml(c)}" title="${escapeHtml(c)}">${escapeHtml(c)}</button>`
+    )
   ].join('');
-
-  if (select) {
-    if (extraCats.length === 0) {
-      select.style.display = 'none';
-      select.innerHTML = '';
-    } else {
-      select.style.display = 'block';
-      const extraSelected = extraCats.includes(activeKategori);
-      select.classList.toggle('active', extraSelected);
-      select.innerHTML = [
-        `<option value="">Lainnya (${extraCats.length} kategori)…</option>`,
-        ...extraCats.map((c) => `<option value="${escapeHtml(c)}" ${activeKategori === c ? 'selected' : ''}>${escapeHtml(c)} (${counts.get(c)})</option>`)
-      ].join('');
-    }
-  }
 }
 
 function bindKasirInputs() {
   const inputSearch = document.getElementById('input-search-produk');
+  if (!inputSearch) return;
+
   inputSearch.addEventListener('input', () => {
     selectedResultIndex = -1;
     renderProdukGrid(inputSearch.value.trim().toLowerCase());
@@ -469,121 +562,171 @@ function bindKasirInputs() {
     showInlineError('Produk tidak ditemukan', 'search');
   });
 
-  const diskonInput = document.getElementById('input-diskon-nota');
-  diskonInput.addEventListener('input', hitungTotal);
-  diskonInput.addEventListener('focus', () => diskonInput.select());
+  // Navigasi keyboard di Daftar Item Pesanan (fokus lewat F1)
+  const cartScroll = document.getElementById('keranjang-content');
+  if (cartScroll) {
+    cartScroll.addEventListener('keydown', (e) => {
+      if (isAnyModalOpen()) return;
+      if (keranjang.length === 0) return;
 
-  const hideZeroEl = document.getElementById('toggle-hide-zero-stock');
-  if (hideZeroEl) {
-    hideZeroEl.addEventListener('change', (e) => {
-      hideZeroStock = Boolean(e.target.checked);
-      try {
-        localStorage.setItem('pos_hide_zero_stock', hideZeroStock ? '1' : '0');
-      } catch {
-        // Abaikan jika storage dibatasi
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        const next = activeCartIndex < 0 ? 0 : (activeCartIndex + 1) % keranjang.length;
+        setActiveCartRow(next);
+        document.querySelector(`[data-cart-row="${next}"]`)?.scrollIntoView({ block: 'nearest' });
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        const next = activeCartIndex < 0 ? keranjang.length - 1 : (activeCartIndex - 1 + keranjang.length) % keranjang.length;
+        setActiveCartRow(next);
+        document.querySelector(`[data-cart-row="${next}"]`)?.scrollIntoView({ block: 'nearest' });
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        const idx = getTargetCartIndex();
+        if (idx >= 0) openEditItem(idx);
+      } else if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        const idx = getTargetCartIndex();
+        if (idx >= 0) {
+          hapusItem(idx);
+          if (keranjang.length > 0) {
+            setActiveCartRow(Math.min(idx, keranjang.length - 1));
+            cartScroll.focus();
+          } else {
+            focusElement('#input-search-produk');
+          }
+        }
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        focusElement('#input-search-produk');
       }
-      selectedResultIndex = -1;
-      renderProdukGrid(inputSearch.value.trim().toLowerCase());
     });
   }
 
-  const catSelect = document.getElementById('kasir-category-select');
-  if (catSelect) {
-    catSelect.addEventListener('change', (e) => {
-      activeKategori = e.target.value || '';
-      selectedResultIndex = -1;
-      renderCategoryChips();
-      renderProdukGrid(inputSearch.value.trim().toLowerCase());
+  // Navigasi keyboard di Daftar Produk (fokus lewat F2 atau Ctrl+A di luar input)
+  const produkPanel = document.getElementById('produk-panel');
+  if (produkPanel) {
+    produkPanel.addEventListener('keydown', (e) => {
+      if (isAnyModalOpen()) return;
+      const rows = currentResultRows();
+      if (rows.length === 0) return;
+
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        moveResultSelection(1);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        moveResultSelection(-1);
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        const idx = selectedResultIndex >= 0 ? selectedResultIndex : 0;
+        const target = rows[idx];
+        const produk = target ? produkList.find(p => p.id === target.dataset.produkId) : null;
+        if (produk) tambahKeKeranjangDanRefocus(produk);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        selectedResultIndex = -1;
+        rows.forEach(r => r.classList.remove('produk-row-active'));
+        focusElement('#input-search-produk');
+      }
     });
   }
 }
 
-function setOrderMode(mode) {
-  orderMode = mode === 'delivery' ? 'delivery' : 'walkin';
-  syncDeliveryUI();
-  hitungTotal();
-  clearInlineError();
+function focusCartItems() {
+  if (keranjang.length === 0) {
+    showToast('Keranjang masih kosong', 'info');
+    return true;
+  }
+  const cartScroll = document.getElementById('keranjang-content');
+  if (!cartScroll) return false;
+  if (activeCartIndex < 0 || activeCartIndex >= keranjang.length) {
+    activeCartIndex = 0;
+  }
+  setActiveCartRow(activeCartIndex);
+  cartScroll.focus();
+  document.querySelector(`[data-cart-row="${activeCartIndex}"]`)?.scrollIntoView({ block: 'nearest' });
+  return true;
+}
+
+function focusProductList() {
+  const produkPanel = document.getElementById('produk-panel');
+  const rows = currentResultRows();
+  if (!produkPanel || rows.length === 0) {
+    showToast('Tidak ada produk di katalog', 'info');
+    return true;
+  }
+  if (selectedResultIndex < 0 || selectedResultIndex >= rows.length) {
+    selectedResultIndex = 0;
+  }
+  rows.forEach((r, i) => r.classList.toggle('produk-row-active', i === selectedResultIndex));
+  produkPanel.focus();
+  rows[selectedResultIndex]?.scrollIntoView({ block: 'nearest' });
+  return true;
 }
 
 function clearDeliveryForm() {
   deliveryForm = createEmptyDeliveryForm();
-  syncDeliveryUI();
+  syncHeaderCustomerUI();
   hitungTotal();
 }
 
-function renderDeliveryStrip() {
-  const wrap = document.getElementById('delivery-strip-wrap');
-  if (!wrap) return;
+function syncHeaderCustomerUI() {
+  const btnCustomer = document.getElementById('btn-olsera-customer');
+  const titleSlot = document.getElementById('kasir-order-title-slot');
+  const btnOngkir = document.getElementById('btn-action-ongkir');
+  const btnDiskon = document.getElementById('btn-action-diskon');
 
-  if (orderMode !== 'delivery') {
-    wrap.style.display = 'none';
-    wrap.innerHTML = '';
+  const active = hasAnyCustomerDraft();
+  const dlvActive = isDeliveryActive();
+
+  if (btnCustomer) {
+    btnCustomer.classList.toggle('is-active', active);
+  }
+  if (btnOngkir) {
+    btnOngkir.classList.toggle('is-highlighted', dlvActive || Number(deliveryForm.ongkir || 0) > 0);
+  }
+  if (btnDiskon) {
+    btnDiskon.classList.toggle('is-highlighted', diskonNota > 0);
+  }
+
+  const kasirEl = document.getElementById('label-dilayani-oleh');
+  if (kasirEl) kasirEl.textContent = shiftAktif?.kasir || '-';
+
+  if (!titleSlot) return;
+
+  if (!active) {
+    titleSlot.innerHTML = `<span class="kasir-olsera-title-plain">Pesanan Baru</span>`;
     return;
   }
 
-  wrap.style.display = 'block';
-  const hasCustomer = Boolean(String(deliveryForm.nama || '').trim());
-  if (!hasCustomer) {
-    wrap.innerHTML = `
-      <button type="button" class="dlv-strip-empty" data-action="open-delivery-modal">
-        <span>+ Pilih / Isi Pelanggan &amp; Ongkir</span>
-        <span class="shortcut-hint">F4</span>
+  const namaLabel = String(deliveryForm.nama || '').trim() || 'Pelanggan Delivery';
+  const kurirLabel = String(deliveryForm.kurir || '').trim();
+  const ongkirVal = Number(deliveryForm.ongkir || 0);
+  const infoText = kurirLabel ? `${namaLabel} · ${kurirLabel}` : namaLabel;
+
+  titleSlot.innerHTML = `
+    <div class="kasir-olsera-customer-pill-wrap">
+      <button
+        type="button"
+        class="kasir-olsera-customer-summary"
+        data-action="open-customer"
+        title="${escapeHtml(deliveryForm.alamat || namaLabel)}">
+        <span class="kocs-name">${escapeHtml(infoText)}</span>
+        ${ongkirVal > 0 ? `<span class="kocs-ongkir num">Ongkir ${escapeHtml(formatRupiah(ongkirVal))}</span>` : ''}
       </button>
-    `;
-    return;
-  }
-
-  const parts = [
-    escapeHtml(deliveryForm.nama),
-    deliveryForm.telepon ? escapeHtml(deliveryForm.telepon) : '',
-    deliveryForm.kurir ? escapeHtml(deliveryForm.kurir) : ''
-  ].filter(Boolean);
-
-  wrap.innerHTML = `
-    <div class="dlv-strip-filled">
-      <div class="dlv-strip-info" title="${escapeHtml(deliveryForm.alamat || '')}">
-        <div class="dlv-strip-line">${parts.join(' &middot; ')}</div>
-        <div class="dlv-strip-subrow">
-          <span class="dlv-strip-alamat">${escapeHtml(deliveryForm.alamat || '-')}</span>
-          <span class="dlv-ongkir-pill num">Ongkir ${escapeHtml(formatRupiah(deliveryForm.ongkir || 0))}</span>
-        </div>
-      </div>
-      <div class="dlv-strip-actions">
-        <button type="button" class="secondary btn-sm" data-action="open-delivery-modal">Ubah</button>
-        <button type="button" class="btn-danger dlv-strip-clear" data-action="clear-delivery" title="Hapus data pelanggan">&times;</button>
-      </div>
+      <button
+        type="button"
+        class="kasir-olsera-customer-clear"
+        data-action="clear-delivery"
+        title="Lepas pelanggan (kembali ke pesanan biasa)"
+        aria-label="Lepas pelanggan">&times;</button>
     </div>
   `;
 }
 
-function syncDeliveryUI() {
-  const isDelivery = orderMode === 'delivery';
-  const btnWalkin = document.getElementById('btn-mode-walkin');
-  const btnDelivery = document.getElementById('btn-mode-delivery');
-  const subWalkin = document.getElementById('kasir-sub-actions-walkin');
-  const subDelivery = document.getElementById('kasir-sub-actions-delivery');
-
-  if (btnWalkin) {
-    btnWalkin.classList.toggle('active', !isDelivery);
-    btnWalkin.setAttribute('aria-selected', String(!isDelivery));
-  }
-  if (btnDelivery) {
-    btnDelivery.classList.toggle('active', isDelivery);
-    btnDelivery.setAttribute('aria-selected', String(isDelivery));
-  }
-  if (subWalkin) subWalkin.style.display = isDelivery ? 'none' : 'grid';
-  if (subDelivery) subDelivery.style.display = isDelivery ? 'grid' : 'none';
-
-  renderDeliveryStrip();
-}
-
-function openDeliveryModal({ onAfterApply } = {}) {
-  if (orderMode !== 'delivery') {
-    orderMode = 'delivery';
-    syncDeliveryUI();
-    hitungTotal();
-  }
+function openDeliveryModal({ onAfterApply, focusField = 'search' } = {}) {
   openCustomerDeliveryModal(deliveryForm, {
+    focusField,
     onApply: (data) => {
       deliveryForm = {
         customerId: data.customerId || null,
@@ -594,7 +737,7 @@ function openDeliveryModal({ onAfterApply } = {}) {
         catatan: data.catatan || '',
         ongkir: Number(data.ongkir || 0)
       };
-      syncDeliveryUI();
+      syncHeaderCustomerUI();
       hitungTotal();
       clearInlineError();
       if (typeof onAfterApply === 'function') {
@@ -612,36 +755,177 @@ function openDeliveryModal({ onAfterApply } = {}) {
   });
 }
 
+function openDiskonNotaModal() {
+  document.getElementById(DISKON_MODAL_ID)?.remove();
+
+  const subtotal = keranjang.reduce((sum, it) => sum + it.subtotal, 0);
+  const current = diskonNota > 0 ? diskonNota : 0;
+
+  const overlay = document.createElement('div');
+  overlay.id = DISKON_MODAL_ID;
+  overlay.className = 'pos-modal-backdrop';
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-labelledby', 'dm-title');
+
+  overlay.innerHTML = `
+    <div class="pos-modal pos-modal--diskon" data-modal-card>
+      <div class="pos-modal-head">
+        <div>
+          <h2 id="dm-title" class="pos-modal-title">Diskon Pesanan</h2>
+          <div class="pos-modal-subtitle">Potongan harga untuk seluruh nota (Rp).</div>
+        </div>
+        <button type="button" class="pos-modal-close" data-dm-close aria-label="Tutup">&times;</button>
+      </div>
+      <div class="pos-modal-body" style="display:flex; flex-direction:column; gap:12px;">
+        <div id="dm-error" class="inline-error" style="display:none;"></div>
+        <div class="iem-field">
+          <label for="dm-diskon-input">Diskon Nota (Rp)</label>
+          <input type="text" inputmode="numeric" id="dm-diskon-input" class="num iem-input" style="font-size:20px; padding:10px 12px;" value="${current.toLocaleString('id-ID')}">
+        </div>
+        <div class="dm-summary">
+          <div class="dm-summary-row">
+            <span>Subtotal Barang</span>
+            <span class="num">${formatRupiah(subtotal)}</span>
+          </div>
+          <div class="dm-summary-row dm-summary-row--total">
+            <span>Estimasi Tagihan</span>
+            <span id="dm-preview-total" class="num">${formatRupiah(hitungTotalTagihan(subtotal, current, getActiveOngkir()))}</span>
+          </div>
+        </div>
+      </div>
+      <div class="pos-modal-foot">
+        <div class="pos-modal-foot-left">
+          <button type="button" class="secondary btn-danger" data-dm-action="clear">Hapus Diskon</button>
+        </div>
+        <div class="pos-modal-foot-right">
+          <button type="button" class="secondary" data-dm-close>Batal <span class="shortcut-hint">Esc</span></button>
+          <button type="button" class="primary" data-dm-action="apply">Terapkan <span class="shortcut-hint shortcut-hint--invert">Enter</span></button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+  const inputEl = overlay.querySelector('#dm-diskon-input');
+  const errEl = overlay.querySelector('#dm-error');
+  const previewEl = overlay.querySelector('#dm-preview-total');
+  bindNumericInput(inputEl);
+
+  const showErr = (msg) => {
+    errEl.textContent = msg;
+    errEl.style.display = 'block';
+  };
+  const clearErr = () => {
+    errEl.textContent = '';
+    errEl.style.display = 'none';
+  };
+
+  const close = () => {
+    document.removeEventListener('keydown', onKeyDown, true);
+    overlay.remove();
+    if (!isAnyModalOpen()) focusElement('#input-search-produk');
+  };
+
+  const apply = (valOverride) => {
+    const val = valOverride !== undefined ? valOverride : readNumericInput(inputEl);
+    if (!Number.isSafeInteger(val) || val < 0) {
+      showErr('Nominal diskon harus bilangan bulat >= 0');
+      inputEl.focus();
+      inputEl.select();
+      return;
+    }
+    if (subtotal > 0 && val > subtotal) {
+      showErr('Diskon nota tidak boleh melebihi subtotal barang');
+      inputEl.focus();
+      inputEl.select();
+      return;
+    }
+    diskonNota = val;
+    syncHeaderCustomerUI();
+    hitungTotal();
+    close();
+  };
+
+  const onKeyDown = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      close();
+    } else if (e.key === 'Enter' && !e.altKey) {
+      const btn = document.activeElement?.closest?.('button[data-dm-action], button[data-dm-close]');
+      if (btn && btn.dataset.dmAction !== 'apply') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      apply();
+    }
+  };
+  document.addEventListener('keydown', onKeyDown, true);
+
+  inputEl.addEventListener('input', () => {
+    clearErr();
+    const val = readNumericInput(inputEl);
+    const safeVal = Number.isSafeInteger(val) && val >= 0 ? val : 0;
+    if (previewEl) {
+      previewEl.textContent = formatRupiah(hitungTotalTagihan(subtotal, safeVal, getActiveOngkir()));
+    }
+  });
+
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay || e.target.closest('[data-dm-close]')) {
+      close();
+      return;
+    }
+    const btn = e.target.closest('[data-dm-action]');
+    if (!btn) return;
+    if (btn.dataset.dmAction === 'clear') apply(0);
+    if (btn.dataset.dmAction === 'apply') apply();
+  });
+
+  setTimeout(() => {
+    inputEl.focus();
+    inputEl.select();
+  }, 0);
+}
+
 function getActiveOngkir() {
-  if (orderMode !== 'delivery') return 0;
-  return Number(deliveryForm.ongkir || 0);
+  return Math.max(0, Number(deliveryForm.ongkir || 0));
 }
 
 function getDiskonNota() {
-  const el = document.getElementById('input-diskon-nota');
-  const val = el ? readNumericInput(el) : 0;
-  return Number.isSafeInteger(val) && val >= 0 ? val : 0;
+  return Number.isSafeInteger(diskonNota) && diskonNota >= 0 ? diskonNota : 0;
 }
 
 function hitungTotalNetto() {
   const subtotal = keranjang.reduce((sum, it) => sum + it.subtotal, 0);
-  const diskon = getDiskonNota();
-  const ongkir = getActiveOngkir();
-  return hitungTotalTagihan(subtotal, diskon, ongkir);
+  return hitungTotalTagihan(subtotal, getDiskonNota(), getActiveOngkir());
 }
 
 function hitungTotal() {
   const subtotal = keranjang.reduce((sum, it) => sum + it.subtotal, 0);
+  const diskon = getDiskonNota();
   const ongkir = getActiveOngkir();
-  const totalNetto = hitungTotalTagihan(subtotal, getDiskonNota(), ongkir);
+  const totalQty = keranjang.reduce((sum, it) => sum + it.qty, 0);
+  const totalNetto = hitungTotalTagihan(subtotal, diskon, ongkir);
 
-  const subEl = document.getElementById('label-subtotal-barang');
-  if (subEl) subEl.textContent = formatRupiah(subtotal);
+  const qtyEl = document.getElementById('label-jumlah-item');
+  if (qtyEl) qtyEl.textContent = String(totalQty);
+
+  const diskonRow = document.getElementById('row-summary-diskon');
+  const diskonLabel = document.getElementById('label-summary-diskon');
+  if (diskonRow && diskonLabel) {
+    if (diskon > 0) {
+      diskonRow.style.display = 'flex';
+      diskonLabel.textContent = `-${formatRupiah(diskon)}`;
+    } else {
+      diskonRow.style.display = 'none';
+    }
+  }
 
   const ongkirRow = document.getElementById('row-summary-ongkir');
   const ongkirLabel = document.getElementById('label-summary-ongkir');
   if (ongkirRow && ongkirLabel) {
-    if (orderMode === 'delivery' && ongkir > 0) {
+    if (ongkir > 0) {
       ongkirRow.style.display = 'flex';
       ongkirLabel.textContent = formatRupiah(ongkir);
     } else {
@@ -651,6 +935,36 @@ function hitungTotal() {
 
   const totalEl = document.getElementById('label-total');
   if (totalEl) totalEl.textContent = formatRupiah(totalNetto);
+}
+
+async function previewDraftInvoice() {
+  if (keranjang.length === 0) {
+    showInlineError('Keranjang kosong — tambahkan produk terlebih dahulu');
+    focusElement('#input-search-produk');
+    return;
+  }
+  clearInlineError();
+
+  const hasCustomer = hasAnyCustomerDraft();
+  const draft = {
+    items: keranjang.map(it => ({ ...it })),
+    diskonNota: getDiskonNota(),
+    ongkir: getActiveOngkir(),
+    delivery: hasCustomer
+      ? {
+          customerId: deliveryForm.customerId || null,
+          nama: String(deliveryForm.nama || '').trim() || 'Pelanggan',
+          telepon: String(deliveryForm.telepon || '').trim(),
+          alamat: String(deliveryForm.alamat || '').trim(),
+          kurir: String(deliveryForm.kurir || 'Kurir Lokal').trim(),
+          catatan: String(deliveryForm.catatan || '').trim(),
+          statusKirim: 'menunggu_bayar'
+        }
+      : null,
+    kasir: shiftAktif?.kasir || ''
+  };
+
+  await showInvoiceModal(draft);
 }
 
 function openCheckout() {
@@ -663,18 +977,34 @@ function openCheckout() {
 
   openCheckoutModal({
     keranjang,
-    orderMode,
-    deliveryForm,
+    orderMode: getOrderMode(),
+    deliveryForm: { ...deliveryForm },
     diskonNota: getDiskonNota(),
     shiftAktif,
     metodeAktif: metodeBayarAktif,
-    onEditDelivery: ({ diskonNota, ongkir }) => {
-      const diskonEl = document.getElementById('input-diskon-nota');
-      if (diskonEl && Number.isSafeInteger(diskonNota) && diskonNota >= 0) {
-        diskonEl.value = diskonNota.toLocaleString('id-ID');
+    onDeliveryUpdated: (updated) => {
+      if (updated && typeof updated === 'object') {
+        deliveryForm = {
+          customerId: updated.customerId || null,
+          nama: updated.nama || '',
+          telepon: updated.telepon || '',
+          alamat: updated.alamat || '',
+          kurir: updated.kurir || 'Kurir Lokal',
+          catatan: updated.catatan || '',
+          ongkir: Number(updated.ongkir || 0)
+        };
+        syncHeaderCustomerUI();
+        hitungTotal();
       }
-      deliveryForm.ongkir = Number.isSafeInteger(ongkir) && ongkir >= 0 ? ongkir : deliveryForm.ongkir;
-      syncDeliveryUI();
+    },
+    onEditDelivery: ({ diskonNota: nextDiskon, ongkir }) => {
+      if (Number.isSafeInteger(nextDiskon) && nextDiskon >= 0) {
+        diskonNota = nextDiskon;
+      }
+      if (Number.isSafeInteger(ongkir) && ongkir >= 0) {
+        deliveryForm.ongkir = ongkir;
+      }
+      syncHeaderCustomerUI();
       hitungTotal();
       openDeliveryModal({
         onAfterApply: () => openCheckout()
@@ -814,11 +1144,7 @@ async function simpanPendingDeliveryCepat() {
 
 function setQuickButtonsDisabled(flag) {
   const btnCheckout = document.getElementById('btn-checkout');
-  const btnExact = document.getElementById('btn-quick-exact-cash');
-  const btnPending = document.getElementById('btn-quick-pending-delivery');
   if (btnCheckout) btnCheckout.disabled = flag;
-  if (btnExact) btnExact.disabled = flag;
-  if (btnPending) btnPending.disabled = flag;
 }
 
 async function refreshDeliveryBadge() {
@@ -856,7 +1182,7 @@ function syncCatalogViewUI() {
     btnList.setAttribute('aria-pressed', String(isList));
   }
   if (grid) {
-    grid.className = isList ? 'produk-list-wrap' : 'produk-grid';
+    grid.className = isList ? 'produk-list-wrap' : 'produk-grid produk-grid--olsera';
   }
 }
 
@@ -873,7 +1199,7 @@ function renderProdukGrid(searchQuery = '') {
   const grid = document.getElementById('produk-grid');
   if (!grid) return;
 
-  grid.className = catalogView === 'list' ? 'produk-list-wrap' : 'produk-grid';
+  grid.className = catalogView === 'list' ? 'produk-list-wrap' : 'produk-grid produk-grid--olsera';
 
   let filtered = produkList;
   if (hideZeroStock) {
@@ -889,13 +1215,13 @@ function renderProdukGrid(searchQuery = '') {
   }
 
   if (filtered.length === 0) {
-    grid.innerHTML = '<div class="text-gray text-center" style="grid-column:1/-1; padding:2rem;">Tidak ada produk yang cocok</div>';
+    grid.innerHTML = '<div class="text-gray text-center" style="grid-column:1/-1; padding:2.5rem;">Tidak ada produk yang cocok</div>';
     return;
   }
 
   if (catalogView === 'list') {
-    const rowsHtml = filtered.slice(0, 120).map(p => {
-      const stokCls = p.stok > (p.stokMin || 5) ? 'badge-success' : p.stok > 0 ? 'badge-warning' : 'badge-danger';
+    const rowsHtml = filtered.slice(0, 150).map(p => {
+      const stokCls = p.stok <= 0 ? 'olsera-stok--empty' : p.stok <= (p.stokMin || 5) ? 'olsera-stok--low' : '';
       const katText = (p.kategori || '').trim();
       return `
         <tr data-action="produk-row" data-produk-id="${escapeHtml(p.id)}" class="produk-list-row">
@@ -904,7 +1230,7 @@ function renderProdukGrid(searchQuery = '') {
             ${p.barcode ? `<span class="produk-card-code">${escapeHtml(p.barcode)}</span>` : ''}
           </td>
           <td class="produk-list-cat">${katText ? escapeHtml(katText) : '<span class="text-gray">-</span>'}</td>
-          <td class="text-center"><span class="badge ${stokCls}" style="font-size:11px; padding:1px 7px;">${p.stok}</span></td>
+          <td class="text-center num"><span class="olsera-stok-num ${stokCls}">${p.stok}</span></td>
           <td class="num text-right produk-list-price">${formatRupiah(p.hargaJual)}</td>
         </tr>
       `;
@@ -915,7 +1241,7 @@ function renderProdukGrid(searchQuery = '') {
         <thead>
           <tr>
             <th>Nama Produk</th>
-            <th style="width:130px;">Kategori</th>
+            <th style="width:140px;">Kategori</th>
             <th style="text-align:center; width:74px;">Stok</th>
             <th style="text-align:right; width:115px;">Harga</th>
           </tr>
@@ -926,18 +1252,15 @@ function renderProdukGrid(searchQuery = '') {
     return;
   }
 
-  grid.innerHTML = filtered.slice(0, 60).map(p => {
-    const stokCls = p.stok > (p.stokMin || 5) ? 'badge-success' : p.stok > 0 ? 'badge-warning' : 'badge-danger';
-    const metaTag = (p.kategori || '').trim() || (p.barcode || '').trim();
+  grid.innerHTML = filtered.slice(0, 120).map(p => {
+    const stokVal = Number(p.stok || 0);
+    const stokCls = stokVal <= 0 ? 'olsera-stok--empty' : stokVal <= (p.stokMin || 5) ? 'olsera-stok--low' : '';
     return `
-      <div data-action="produk-row" data-produk-id="${escapeHtml(p.id)}" class="produk-card">
-        <div class="produk-card-head">
-          <div class="produk-card-name">${escapeHtml(p.nama)}</div>
-          ${metaTag ? `<span class="produk-card-code" title="${escapeHtml(metaTag)}">${escapeHtml(metaTag)}</span>` : ''}
-        </div>
-        <div class="produk-card-foot">
-          <span class="badge ${stokCls}" style="font-size:11px; padding:1px 7px;">Stok ${p.stok}</span>
-          <div class="produk-card-price">${formatRupiah(p.hargaJual)}</div>
+      <div data-action="produk-row" data-produk-id="${escapeHtml(p.id)}" class="produk-card produk-card--olsera" title="${escapeHtml(p.nama)}">
+        <div class="produk-card-olsera-name">${escapeHtml(p.nama)}</div>
+        <div class="produk-card-olsera-foot">
+          <span class="olsera-stok-num num ${stokCls}">${stokVal}</span>
+          <span class="olsera-price-num num">${formatHargaRingkas(p.hargaJual)}</span>
         </div>
       </div>
     `;
@@ -955,10 +1278,12 @@ function moveResultSelection(delta) {
 function tambahKeKeranjangDanRefocus(produk) {
   tambahKeKeranjang(produk);
   const inputSearch = document.getElementById('input-search-produk');
-  inputSearch.value = '';
-  selectedResultIndex = -1;
-  renderProdukGrid();
-  inputSearch.focus();
+  if (inputSearch) {
+    inputSearch.value = '';
+    selectedResultIndex = -1;
+    renderProdukGrid();
+    inputSearch.focus();
+  }
 }
 
 function tambahKeKeranjang(produk) {
@@ -1027,54 +1352,40 @@ function openEditItem(index) {
 
 function renderKeranjang() {
   const container = document.getElementById('keranjang-content');
-  const badge = document.getElementById('cart-summary-badge');
   if (!container) return;
 
-  const totalQty = keranjang.reduce((sum, it) => sum + it.qty, 0);
-  if (badge) {
-    badge.textContent = keranjang.length > 0 ? `${keranjang.length} item · ${totalQty} pcs` : '0 item';
-  }
-
   if (keranjang.length === 0) {
-    container.innerHTML = '<div style="text-align:center; padding:2.5rem 1rem; color:var(--text-mute); font-size:13px;">Keranjang kosong — scan barcode atau klik produk di katalog</div>';
+    container.innerHTML = `
+      <div class="kasir-olsera-empty">
+        <div class="kasir-olsera-empty-title">Belum ada item</div>
+        <div class="kasir-olsera-empty-sub">Scan barcode atau pilih produk di panel kanan</div>
+      </div>
+    `;
   } else {
     container.innerHTML = `
-      <table class="kasir-cart-table">
-        <thead>
-          <tr>
-            <th>Item</th>
-            <th style="text-align:center; width:86px;">Qty</th>
-            <th style="text-align:right; width:96px;">Subtotal</th>
-            <th style="width:28px;"></th>
-          </tr>
-        </thead>
-        <tbody>
-          ${keranjang.map((it, i) => `
-            <tr data-cart-row="${i}" class="${i === activeCartIndex ? 'cart-row-active' : ''}">
-              <td>
-                <button type="button" class="kasir-item-info" data-action="edit-item" data-index="${i}" title="Klik untuk edit qty, harga, atau diskon">
-                  <div class="kasir-item-name">${escapeHtml(it.nama)}</div>
-                  <div class="kasir-item-meta num">
-                    <span>@${formatRupiah(it.hargaJualSnapshot)}</span>
-                    ${it.diskonItem > 0 ? `<span class="kasir-item-disc">-${formatRupiah(it.diskonItem)}</span>` : ''}
-                  </div>
-                </button>
-              </td>
-              <td style="text-align:center;">
-                <div class="stepper">
-                  <button type="button" data-action="qty-minus" data-index="${i}" class="stepper-btn">&minus;</button>
-                  <span class="stepper-val">${it.qty}</span>
-                  <button type="button" data-action="qty-plus" data-index="${i}" class="stepper-btn">+</button>
-                </div>
-              </td>
-              <td data-total-item class="num kasir-item-sub">${formatRupiah(it.subtotal)}</td>
-              <td style="text-align:center; padding-left:2px; padding-right:2px;">
-                <button type="button" data-action="hapus-item" data-index="${i}" class="btn-danger kasir-item-del" title="Hapus (Delete)">&times;</button>
-              </td>
-            </tr>
-          `).join('')}
-        </tbody>
-      </table>
+      <div class="kasir-olsera-items">
+        ${keranjang.map((it, i) => `
+          <div data-cart-row="${i}" class="kasir-olsera-item ${i === activeCartIndex ? 'cart-row-active' : ''}">
+            <button type="button" class="koi-main" data-action="edit-item" data-index="${i}" title="Klik untuk edit qty, harga, atau diskon (F6)">
+              <div class="koi-name">${escapeHtml(it.nama)}</div>
+              <div class="koi-sub num">
+                <span>${it.qty} &times; ${formatHargaRingkas(it.hargaJualSnapshot)}</span>
+                ${it.diskonItem > 0 ? `<span class="kasir-item-disc">-${formatRupiah(it.diskonItem)}</span>` : ''}
+              </div>
+            </button>
+
+            <div class="koi-qty">
+              <div class="stepper stepper--compact">
+                <button type="button" data-action="qty-minus" data-index="${i}" class="stepper-btn" aria-label="Kurangi qty">&minus;</button>
+                <span class="stepper-val">${it.qty}</span>
+                <button type="button" data-action="qty-plus" data-index="${i}" class="stepper-btn" aria-label="Tambah qty">+</button>
+              </div>
+            </div>
+
+            <div data-total-item class="koi-total num">${formatRupiah(it.subtotal)}</div>
+          </div>
+        `).join('')}
+      </div>
     `;
   }
 
@@ -1137,21 +1448,19 @@ function resetKeranjang({ focusSearch = true } = {}) {
   keranjang = [];
   activeCartIndex = -1;
   selectedResultIndex = -1;
-  orderMode = 'walkin';
+  diskonNota = 0;
   deliveryForm = createEmptyDeliveryForm();
 
   const afterSale = document.getElementById('after-sale-actions');
   if (afterSale) afterSale.style.display = 'none';
-  const diskonInput = document.getElementById('input-diskon-nota');
-  if (diskonInput) diskonInput.value = '0';
   const searchInput = document.getElementById('input-search-produk');
   if (searchInput) {
     searchInput.value = '';
     if (focusSearch) searchInput.focus();
   }
-  syncDeliveryUI();
+  syncHeaderCustomerUI();
   clearInlineError();
-  renderCategoryChips();
+  renderCategoryPanel();
   renderProdukGrid();
   renderKeranjang();
 }
@@ -1172,29 +1481,78 @@ function initKasirShortcuts() {
     return fn();
   };
 
-  // Ctrl+F: Fokus Scan Barcode / Cari Produk (F2 & Ctrl+K sudah terdaftar global di app.js)
-  registerShortcut('ctrl+f', guardModal(() => focusElement('#input-search-produk')), { tab: T, allowInInput: true });
+  // =========================================================
+  // 1. Shortcut Inti 1:1 Olsera POS V2
+  // =========================================================
 
-  // F3: Toggle Tampilan Katalog (Grid <-> List)
+  // F1: Fokus ke Daftar Item Pesanan (↑↓ pilih, Enter edit, Delete hapus)
+  registerShortcut('f1', guardModal(() => {
+    if (!document.getElementById('kasir-root')) return false;
+    return focusCartItems();
+  }), { tab: T, allowInInput: true });
+
+  // F2 / Ctrl+A (di luar input): Fokus ke Daftar Produk (↑↓ pilih, Enter tambah)
+  registerShortcut('f2', guardModal(() => {
+    if (!document.getElementById('kasir-root')) return false;
+    return focusProductList();
+  }), { tab: T, allowInInput: true });
+  registerShortcut('ctrl+a', guardModal(() => {
+    if (!document.getElementById('kasir-root')) return false;
+    return focusProductList();
+  }), { tab: T, onlyOutsideInput: true });
+
+  // F3: Buka/Tutup Daftar Pelanggan (toggle tutup ditangani di customer-delivery-modal.js)
   registerShortcut('f3', guardModal(() => {
     if (!document.getElementById('kasir-root')) return false;
+    openDeliveryModal();
+  }), { tab: T, allowInInput: true });
+
+  // F4 / F5 / Ctrl+B / Ctrl+F: Fokus Search Product / Scan Barcode
+  const focusSearchOrScan = guardModal(() => {
+    if (!document.getElementById('kasir-root')) return false;
+    return focusElement('#input-search-produk');
+  });
+  registerShortcut('f4', focusSearchOrScan, { tab: T, allowInInput: true });
+  registerShortcut('f5', focusSearchOrScan, { tab: T, allowInInput: true });
+  registerShortcut('ctrl+b', focusSearchOrScan, { tab: T, allowInInput: true });
+  registerShortcut('ctrl+f', focusSearchOrScan, { tab: T, allowInInput: true });
+
+  // Ctrl+P / F10 / Alt+R: Cetak / Cetak Ulang Struk
+  registerShortcut('ctrl+p', guardModal(() => cetakUlang()), { tab: T, allowInInput: true });
+  registerShortcut('f10', guardModal(() => cetakUlang()), { tab: T, allowInInput: true });
+  registerShortcut('alt+r', guardModal(() => cetakUlang()), { tab: T, allowInInput: true });
+
+  // Ctrl+Z (di luar input): Lakukan Pembayaran
+  registerShortcut('ctrl+z', guardModal(() => {
+    if (!document.getElementById('kasir-root')) return false;
+    openCheckout();
+  }), { tab: T, onlyOutsideInput: true });
+
+  // =========================================================
+  // 2. Shortcut Tambahan Keunggulan POS Kita
+  // =========================================================
+
+  // Ctrl+D / Alt+D / Alt+C: alias cepat buka Pelanggan & Delivery
+  const triggerCustomerModal = guardModal(() => {
+    if (!document.getElementById('kasir-root')) return false;
+    openDeliveryModal();
+  });
+  registerShortcut('ctrl+d', triggerCustomerModal, { tab: T, allowInInput: true });
+  registerShortcut('alt+d', triggerCustomerModal, { tab: T, allowInInput: true });
+  registerShortcut('alt+c', triggerCustomerModal, { tab: T, allowInInput: true });
+
+  // Ctrl+G / Alt+V: Toggle Katalog Grid <-> List View
+  const toggleCatalogViewShortcut = guardModal(() => {
+    if (!document.getElementById('kasir-root')) return false;
     setCatalogView(catalogView === 'list' ? 'grid' : 'list');
-  }), { tab: T, allowInInput: true });
+  });
+  registerShortcut('ctrl+g', toggleCatalogViewShortcut, { tab: T, allowInInput: true });
+  registerShortcut('alt+v', toggleCatalogViewShortcut, { tab: T, allowInInput: true });
 
-  // F4 / Alt+C: Buka Pop-up Pelanggan & Delivery (otomatis pindah ke mode Delivery)
-  registerShortcut('f4', guardModal(() => {
-    if (!document.getElementById('kasir-root')) return false;
-    openDeliveryModal();
-  }), { tab: T, allowInInput: true });
-  registerShortcut('alt+c', guardModal(() => {
-    if (!document.getElementById('kasir-root')) return false;
-    openDeliveryModal();
-  }), { tab: T, allowInInput: true });
-
-  // F6: Buka Pop-up Edit Item Terakhir (Qty / Harga / Diskon)
+  // F6: Buka Pop-up Edit Item (aktif / terakhir)
   registerShortcut('f6', guardModal(() => {
     if (keranjang.length === 0) { showInlineError('Keranjang kosong'); return false; }
-    openEditItem(keranjang.length - 1);
+    openEditItem(getTargetCartIndex());
   }), { tab: T, allowInInput: true });
 
   const decQty = () => {
@@ -1219,44 +1577,40 @@ function initKasirShortcuts() {
     if (i >= 0 && keranjang[i]) hapusItem(i);
   }), { tab: T });
 
-  // F7: Fokus Diskon Nota
-  registerShortcut('f7', guardModal(() => focusElement('#input-diskon-nota')), { tab: T, allowInInput: true });
+  // F7: Buka Pop-up Diskon Pesanan
+  registerShortcut('f7', guardModal(() => {
+    if (!document.getElementById('kasir-root')) return false;
+    openDiskonNotaModal();
+  }), { tab: T, allowInInput: true });
 
-  // Shift+F8: 1-klik Tunai Uang Pas (khusus mode Toko)
+  // F8: Buka Pop-up Ongkos Kirim
+  registerShortcut('f8', guardModal(() => {
+    if (!document.getElementById('kasir-root')) return false;
+    openDeliveryModal({ focusField: 'ongkir' });
+  }), { tab: T, allowInInput: true });
+
+  // Shift+F8: 1-klik Tunai Uang Pas (khusus pesanan toko / bukan delivery)
   registerShortcut('shift+f8', guardModal(() => {
     if (!document.getElementById('kasir-root')) return false;
-    if (orderMode !== 'walkin') {
-      showToast('Uang Pas instan hanya tersedia pada mode Toko', 'info');
+    if (isDeliveryActive()) {
+      showToast('Uang Pas instan hanya tersedia untuk pesanan tanpa delivery', 'info');
       return true;
     }
     bayarTunaiUangPasInstan();
   }), { tab: T, allowInInput: true });
 
-  // F8 / F9 / F12 / Ctrl+Enter: Buka Pop-up Checkout (otomatis fokus input Tunai)
-  registerShortcut('f8', guardModal(() => openCheckout()), { tab: T, allowInInput: true });
+  // F9 / F12 / Ctrl+Enter: Buka Layar Pembayaran Olsera V2
   registerShortcut('f9', guardModal(() => openCheckout()), { tab: T, allowInInput: true });
   registerShortcut('f12', guardModal(() => openCheckout()), { tab: T, allowInInput: true });
   registerShortcut('ctrl+enter', guardModal(() => openCheckout()), { tab: T, allowInInput: true });
 
-  // F11 / Ctrl+S: Simpan Pending & Invoice (mode Delivery)
+  // F11 / Ctrl+S: Simpan Pending & Invoice PNG (WA)
   const triggerPendingShortcut = guardModal(() => {
     if (!document.getElementById('kasir-root')) return false;
-    if (orderMode !== 'delivery') {
-      showToast('Pindah ke mode Delivery (Ctrl+D) untuk simpan pending', 'info');
-      return true;
-    }
     simpanPendingDeliveryCepat();
   });
   registerShortcut('f11', triggerPendingShortcut, { tab: T, allowInInput: true });
   registerShortcut('ctrl+s', triggerPendingShortcut, { tab: T, allowInInput: true });
-
-  // Ctrl+D / Alt+D: Toggle Toko / Delivery
-  const toggleOrderModeShortcut = guardModal(() => {
-    if (!document.getElementById('kasir-root')) return false;
-    setOrderMode(orderMode === 'delivery' ? 'walkin' : 'delivery');
-  });
-  registerShortcut('ctrl+d', toggleOrderModeShortcut, { tab: T, allowInInput: true });
-  registerShortcut('alt+d', toggleOrderModeShortcut, { tab: T, allowInInput: true });
 
   // Ctrl+L / Alt+L: Buka Daftar Delivery / Pending Order
   registerShortcut('ctrl+l', guardModal(() => window.showDeliveryList?.()), { tab: T, allowInInput: true });
@@ -1266,15 +1620,9 @@ function initKasirShortcuts() {
   registerShortcut('alt+h', guardModal(() => window.showRiwayatPenjualan()), { tab: T, allowInInput: true });
   registerShortcut('ctrl+h', guardModal(() => window.showRiwayatPenjualan()), { tab: T, allowInInput: true });
 
-  // Ctrl+N / Alt+N / Ctrl+B: Transaksi Baru (Reset)
+  // Ctrl+N / Alt+N: Pesanan Baru (Reset Keranjang)
   registerShortcut('ctrl+n', guardModal(() => resetKeranjang()), { tab: T, allowInInput: true });
   registerShortcut('alt+n', guardModal(() => resetKeranjang()), { tab: T, allowInInput: true });
-  registerShortcut('ctrl+b', guardModal(() => resetKeranjang()), { tab: T, allowInInput: true });
-
-  // F10 / Ctrl+P / Alt+R: Cetak / Cetak Ulang Struk Terakhir
-  registerShortcut('f10', guardModal(() => cetakUlang()), { tab: T, allowInInput: true });
-  registerShortcut('ctrl+p', guardModal(() => cetakUlang()), { tab: T, allowInInput: true });
-  registerShortcut('alt+r', guardModal(() => cetakUlang()), { tab: T, allowInInput: true });
 
   registerShortcut('escape', guardModal(() => {
     const search = document.getElementById('input-search-produk');

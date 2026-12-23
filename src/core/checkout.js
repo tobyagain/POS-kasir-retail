@@ -74,3 +74,29 @@ export function resolveCheckoutPayments(pembayaranList, pendingCashAmount, total
   }
   return list;
 }
+
+/**
+ * Hitung hingga 3 saran pecahan uang tunai pintar di atas total tagihan.
+ * Mengembalikan [] jika total <= 0 atau tidak valid.
+ */
+export function hitungSaranUangTunai(total) {
+  const t = Number(total);
+  if (!Number.isFinite(t) || t <= 0) return [];
+  const base = Math.ceil(t);
+  const candidates = new Set();
+  const steps = base < 10000
+    ? [1000, 5000, 10000, 20000, 50000, 100000]
+    : [5000, 10000, 20000, 50000, 100000];
+  for (const step of steps) {
+    const val = Math.ceil(base / step) * step;
+    if (val > base) candidates.add(val);
+  }
+  const standard = [5000, 10000, 20000, 50000, 100000, 200000, 500000];
+  for (const val of standard) {
+    if (val > base) candidates.add(val);
+  }
+  if (candidates.size === 0) {
+    candidates.add((Math.floor(base / 100000) + 1) * 100000);
+  }
+  return Array.from(candidates).sort((a, b) => a - b).slice(0, 3);
+}

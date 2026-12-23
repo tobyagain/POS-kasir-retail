@@ -24,8 +24,10 @@ test('matchKey normalisasi', () => {
   assert.equal(matchKey(fakeEvent('ArrowLeft', { alt: true })), 'alt+arrowleft');
   assert.equal(matchKey(fakeEvent('R', { ctrl: true, shift: true })), 'ctrl+shift+r');
   assert.equal(matchKey(fakeEvent('F1')), 'f1');
+  assert.equal(matchKey(fakeEvent('F1', { alt: true })), 'alt+f1');
   assert.equal(matchKey(fakeEvent('F2')), 'f2');
   assert.equal(matchKey(fakeEvent('F4')), 'f4');
+  assert.equal(matchKey(fakeEvent('F5')), 'f5');
   assert.equal(matchKey(fakeEvent('F9')), 'f9');
   assert.equal(matchKey(fakeEvent('F10')), 'f10');
   assert.equal(matchKey(fakeEvent('=', { alt: true })), 'alt+=');
@@ -37,12 +39,82 @@ test('matchKey normalisasi', () => {
   assert.equal(matchKey(fakeEvent('F3')), 'f3');
   assert.equal(matchKey(fakeEvent('F11')), 'f11');
   assert.equal(matchKey(fakeEvent('F12')), 'f12');
+  assert.equal(matchKey(fakeEvent('A', { ctrl: true })), 'ctrl+a');
+  assert.equal(matchKey(fakeEvent('B', { ctrl: true })), 'ctrl+b');
   assert.equal(matchKey(fakeEvent('F', { ctrl: true })), 'ctrl+f');
+  assert.equal(matchKey(fakeEvent('G', { ctrl: true })), 'ctrl+g');
   assert.equal(matchKey(fakeEvent('D', { ctrl: true })), 'ctrl+d');
   assert.equal(matchKey(fakeEvent('L', { ctrl: true })), 'ctrl+l');
   assert.equal(matchKey(fakeEvent('N', { ctrl: true })), 'ctrl+n');
   assert.equal(matchKey(fakeEvent('P', { ctrl: true })), 'ctrl+p');
   assert.equal(matchKey(fakeEvent('S', { ctrl: true })), 'ctrl+s');
+  assert.equal(matchKey(fakeEvent('Z', { ctrl: true })), 'ctrl+z');
+});
+
+test('Olsera POS V2 core shortcuts: F1-F5, Ctrl+B/F/P/G/L/H/N, dan onlyOutsideInput untuk Ctrl+A/Ctrl+Z', () => {
+  clearShortcuts();
+  const hits = [];
+  registerShortcut('f1', () => { hits.push('f1'); }, { allowInInput: true });
+  registerShortcut('f2', () => { hits.push('f2'); }, { allowInInput: true });
+  registerShortcut('f3', () => { hits.push('f3'); }, { allowInInput: true });
+  registerShortcut('f4', () => { hits.push('f4'); }, { allowInInput: true });
+  registerShortcut('f5', () => { hits.push('f5'); }, { allowInInput: true });
+  registerShortcut('ctrl+a', () => { hits.push('ctrl+a'); }, { onlyOutsideInput: true });
+  registerShortcut('ctrl+z', () => { hits.push('ctrl+z'); }, { onlyOutsideInput: true });
+  registerShortcut('ctrl+b', () => { hits.push('ctrl+b'); }, { allowInInput: true });
+  registerShortcut('ctrl+f', () => { hits.push('ctrl+f'); }, { allowInInput: true });
+  registerShortcut('ctrl+p', () => { hits.push('ctrl+p'); }, { allowInInput: true });
+  registerShortcut('ctrl+g', () => { hits.push('ctrl+g'); }, { allowInInput: true });
+  registerShortcut('ctrl+l', () => { hits.push('ctrl+l'); }, { allowInInput: true });
+  registerShortcut('ctrl+h', () => { hits.push('ctrl+h'); }, { allowInInput: true });
+  registerShortcut('ctrl+n', () => { hits.push('ctrl+n'); }, { allowInInput: true });
+
+  const inputTarget = { tagName: 'INPUT' };
+  const textareaTarget = { tagName: 'TEXTAREA' };
+
+  // F1..F5 & Ctrl+B/F/P/G/L/H/N tetap aktif di dalam input dan preventDefault
+  const f1 = fakeEvent('F1', { target: inputTarget });
+  const f2 = fakeEvent('F2', { target: inputTarget });
+  const f3 = fakeEvent('F3', { target: inputTarget });
+  const f4 = fakeEvent('F4', { target: inputTarget });
+  const f5 = fakeEvent('F5', { target: inputTarget });
+  const cb = fakeEvent('b', { ctrl: true, target: inputTarget });
+  const cf = fakeEvent('f', { ctrl: true, target: inputTarget });
+  const cp = fakeEvent('p', { ctrl: true, target: inputTarget });
+  const cg = fakeEvent('g', { ctrl: true, target: inputTarget });
+  const cl = fakeEvent('l', { ctrl: true, target: inputTarget });
+  const ch = fakeEvent('h', { ctrl: true, target: inputTarget });
+  const cn = fakeEvent('n', { ctrl: true, target: inputTarget });
+  for (const ev of [f1, f2, f3, f4, f5, cb, cf, cp, cg, cl, ch, cn]) {
+    assert.equal(shortcutHandler(ev), true);
+    assert.equal(ev._prevented, true);
+  }
+
+  // Ctrl+A & Ctrl+Z WAJIB diblokir saat mengetik di INPUT / TEXTAREA (Select-All & Undo aman)
+  const caInput = fakeEvent('a', { ctrl: true, target: inputTarget });
+  const czInput = fakeEvent('z', { ctrl: true, target: textareaTarget });
+  assert.equal(shortcutHandler(caInput), false);
+  assert.equal(shortcutHandler(czInput), false);
+  assert.equal(caInput._prevented, undefined);
+  assert.equal(czInput._prevented, undefined);
+
+  // Ctrl+A & Ctrl+Z AKTIF saat fokus di luar input
+  const caBody = fakeEvent('a', { ctrl: true });
+  const czBody = fakeEvent('z', { ctrl: true });
+  assert.equal(shortcutHandler(caBody), true);
+  assert.equal(shortcutHandler(czBody), true);
+  assert.equal(caBody._prevented, true);
+  assert.equal(czBody._prevented, true);
+
+  assert.deepEqual(hits, [
+    'f1', 'f2', 'f3', 'f4', 'f5',
+    'ctrl+b', 'ctrl+f', 'ctrl+p', 'ctrl+g', 'ctrl+l', 'ctrl+h', 'ctrl+n',
+    'ctrl+a', 'ctrl+z'
+  ]);
+
+  for (const k of ['f1', 'f2', 'f3', 'f4', 'f5', 'alt+f1', 'ctrl+a', 'ctrl+b', 'ctrl+f', 'ctrl+g', 'ctrl+p', 'ctrl+z']) {
+    assert.ok(DESKTOP_POS_SHORTCUTS.includes(k), `missing ${k}`);
+  }
 });
 
 test('desktop POS shortcuts preventDefault untuk Shift+F8 & Ctrl+... di dalam input', () => {

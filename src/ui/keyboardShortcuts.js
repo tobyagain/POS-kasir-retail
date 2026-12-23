@@ -10,8 +10,8 @@ export function isTypingTarget(el = document.activeElement) {
 
 // Daftar combo desktop POS utama yang didukung penuh (bebas bentrok di aplikasi Desktop .exe)
 export const DESKTOP_POS_SHORTCUTS = [
-  'f1', 'f2', 'f3', 'f4', 'f6', 'f7', 'f8', 'shift+f8', 'f9', 'f10', 'f11', 'f12',
-  'ctrl+f', 'ctrl+k', 'ctrl+d', 'ctrl+l', 'ctrl+h', 'ctrl+n', 'ctrl+p', 'ctrl+s', 'ctrl+enter',
+  'f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8', 'shift+f8', 'f9', 'f10', 'f11', 'f12',
+  'alt+f1', 'ctrl+a', 'ctrl+b', 'ctrl+f', 'ctrl+g', 'ctrl+h', 'ctrl+k', 'ctrl+l', 'ctrl+n', 'ctrl+p', 'ctrl+s', 'ctrl+z', 'ctrl+enter',
 ];
 
 // Normalisasi event jadi key string: 'ctrl+enter', 'alt+1', 'shift+f8', 'f6', 'delete', ...
@@ -29,6 +29,7 @@ export function matchKey(e) {
 
 // Satu shortcut = satu entri: { key, handler, opts }
 // opts.allowInInput: jalan walau fokus di input (default: hanya untuk combo ctrl/alt)
+// opts.onlyOutsideInput: paksa diblokir saat fokus di input/textarea (termasuk combo ctrl/alt seperti Ctrl+A / Ctrl+Z)
 // opts.tab: hanya jalan saat tab aktif (nama data-tab). undefined = global.
 const registry = [];
 
@@ -60,8 +61,10 @@ export function shortcutHandler(e) {
 
   for (const entry of registry) {
     if (entry.key !== key) continue;
-    const { tab, allowInInput } = entry.opts;
+    const { tab, allowInInput, onlyOutsideInput } = entry.opts;
     if (tab && tab !== activeTab) continue;
+    // Jika onlyOutsideInput aktif, jangan pernah bajak saat user mengetik (mis. Ctrl+A, Ctrl+Z)
+    if (typing && onlyOutsideInput) continue;
     // Blokir saat mengetik, kecuali ada modifier (ctrl/alt) atau eksplisit diizinkan
     if (typing && !allowInInput && !hasModifier(key)) continue;
 

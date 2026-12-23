@@ -28,7 +28,7 @@ const ONGKIR_CHIPS = [
 const MAX_RESULTS = 20;
 const SEARCH_DEBOUNCE_MS = 100;
 
-export function openCustomerDeliveryModal(initialData = {}, { onApply, onClear, onClose } = {}) {
+export function openCustomerDeliveryModal(initialData = {}, { onApply, onClear, onClose, focusField = 'search' } = {}) {
   document.getElementById(MODAL_ID)?.remove();
 
   const state = {
@@ -213,9 +213,10 @@ export function openCustomerDeliveryModal(initialData = {}, { onApply, onClear, 
   };
 
   const syncOngkirChips = () => {
-    const val = readNumericInput(inputOngkir);
+    const raw = inputOngkir.value.replace(/\D/g, '');
+    const val = raw === '' ? null : readNumericInput(inputOngkir);
     overlay.querySelectorAll('[data-ongkir-chip]').forEach((btn) => {
-      btn.classList.toggle('active', Number(btn.dataset.ongkirChip) === val);
+      btn.classList.toggle('active', val !== null && Number(btn.dataset.ongkirChip) === val);
     });
   };
 
@@ -354,10 +355,17 @@ export function openCustomerDeliveryModal(initialData = {}, { onApply, onClear, 
   };
 
   const onKeyDown = (e) => {
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' || e.key === 'F3') {
       e.preventDefault();
       e.stopImmediatePropagation();
       closeModal();
+      return;
+    }
+    if (e.ctrlKey && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      searchInput.focus();
+      searchInput.select();
       return;
     }
     if (e.ctrlKey && e.key === 'Enter') {
@@ -411,10 +419,13 @@ export function openCustomerDeliveryModal(initialData = {}, { onApply, onClear, 
 
   inputAlamat.addEventListener('input', clearError);
   inputKurir.addEventListener('input', syncKurirChips);
-  inputOngkir.addEventListener('input', () => {
+  const onOngkirInputChange = () => {
     clearError();
     syncOngkirChips();
-  });
+  };
+  inputOngkir.addEventListener('input', onOngkirInputChange);
+  inputOngkir.addEventListener('change', onOngkirInputChange);
+  inputOngkir.addEventListener('keyup', syncOngkirChips);
   inputOngkir.addEventListener('focus', () => inputOngkir.select());
 
   overlay.querySelector('#cdm-kurir-chips').addEventListener('click', (e) => {
@@ -468,5 +479,10 @@ export function openCustomerDeliveryModal(initialData = {}, { onApply, onClear, 
   syncKurirChips();
   syncOngkirChips();
   runSearch('');
-  searchInput.focus();
+  if (focusField === 'ongkir' && state.nama.trim()) {
+    inputOngkir.focus();
+    inputOngkir.select();
+  } else {
+    searchInput.focus();
+  }
 }

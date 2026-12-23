@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hitungTotalTagihan, validateDeliveryInput, resolveCheckoutPayments } from '../src/core/checkout.js';
+import { hitungTotalTagihan, validateDeliveryInput, resolveCheckoutPayments, hitungSaranUangTunai } from '../src/core/checkout.js';
 import {
   listPelanggan,
   cariPelanggan,
@@ -34,6 +34,27 @@ test('hitungTotalTagihan menghitung (subtotal - diskon) + ongkir dan clamp min 0
   assert.equal(hitungTotalTagihan(50000, 5000, 12000), 57000);
   assert.equal(hitungTotalTagihan(10000, 20000, 15000), 15000);
   assert.equal(hitungTotalTagihan(10000), 10000);
+});
+
+test('hitungSaranUangTunai mengembalikan hingga 3 pecahan pintar di atas total', () => {
+  assert.deepEqual(hitungSaranUangTunai(0), []);
+  assert.deepEqual(hitungSaranUangTunai(-5000), []);
+  assert.deepEqual(hitungSaranUangTunai(NaN), []);
+  assert.deepEqual(hitungSaranUangTunai(8500), [9000, 10000, 20000]);
+  assert.deepEqual(hitungSaranUangTunai(13500), [15000, 20000, 50000]);
+  assert.deepEqual(hitungSaranUangTunai(45000), [50000, 60000, 100000]);
+  assert.deepEqual(hitungSaranUangTunai(75000), [80000, 100000, 200000]);
+  assert.deepEqual(hitungSaranUangTunai(135000), [140000, 150000, 200000]);
+  assert.deepEqual(hitungSaranUangTunai(520000), [550000, 600000]);
+  // Semua saran harus strictly > total dan terurut naik
+  for (const total of [1000, 3500, 9000, 10000, 27500, 100000, 250000, 500000]) {
+    const saran = hitungSaranUangTunai(total);
+    assert.ok(saran.length >= 1 && saran.length <= 3);
+    for (let i = 0; i < saran.length; i++) {
+      assert.ok(saran[i] > total);
+      if (i > 0) assert.ok(saran[i] > saran[i - 1]);
+    }
+  }
 });
 
 test('validateDeliveryInput memvalidasi object, nama, alamat, dan ongkir integer >= 0', () => {

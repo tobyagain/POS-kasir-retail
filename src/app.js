@@ -260,12 +260,14 @@ window.refreshTopbar = refreshTopbar;
     bindTabNavigation();
     startContextClock();
 
-    // Global bantuan shortcut & fokus cepat pencarian produk
-    registerShortcut('f1', () => {
+    // Global bantuan shortcut (Alt+F1 / ?) & fokus cepat pencarian produk
+    const toggleHelp = () => {
       const modal = document.getElementById('shortcut-modal');
       setShortcutModalOpen(Boolean(modal?.hidden));
-    }, { allowInInput: true });
-    registerShortcut('f2', () => { focusElement('#input-search-produk'); }, { tab: 'kasir', allowInInput: true });
+    };
+    registerShortcut('alt+f1', toggleHelp, { allowInInput: true });
+    registerShortcut('?', toggleHelp, { onlyOutsideInput: true });
+    registerShortcut('shift+?', toggleHelp, { onlyOutsideInput: true });
     registerShortcut('/', () => { focusElement('#input-search-produk'); }, { tab: 'kasir' });
     registerShortcut('ctrl+k', () => { focusElement('#input-search-produk'); }, { tab: 'kasir', allowInInput: true });
 
