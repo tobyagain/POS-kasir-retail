@@ -15,15 +15,13 @@ export async function archiveOldData(cutoffDate) {
   const cashflow = await getAll('cashflow');
   const stockMoves = await getAll('stockMoves');
 
-  // Filter data lama
-  const oldSales = sales.filter(s => s.tanggal < cutoffDate);
+  // Filter data lama (jangan sentuh shift yang masih terbuka beserta transaksinya)
+  const openShiftIds = new Set(shifts.filter(sh => sh.status === 'open').map(sh => sh.id));
+  const oldShifts = shifts.filter(sh => sh.status === 'closed' && sh.buka < cutoffDate);
+  const oldSales = sales.filter(s => s.tanggal < cutoffDate && !openShiftIds.has(s.shiftId));
   const oldPurchases = purchases.filter(p => p.tanggal < cutoffDate);
-  const oldShifts = shifts.filter(sh => sh.buka < cutoffDate);
-  const oldCashflow = cashflow.filter(c => c.tanggal < cutoffDate);
+  const oldCashflow = cashflow.filter(c => c.tanggal < cutoffDate && !openShiftIds.has(c.shiftId));
   const oldStockMoves = stockMoves.filter(m => m.tanggal < cutoffDate);
-
-  // Shift IDs yang akan dihapus
-  const oldShiftIds = new Set(oldShifts.map(s => s.id));
 
   // Arsip bundle
   const archive = {

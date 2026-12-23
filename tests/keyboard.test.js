@@ -3,8 +3,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { matchKey, registerShortcut, clearShortcuts, shortcutHandler } from '../src/ui/keyboardShortcuts.js';
-import { validateCheckout, hitungKembalianTunai } from '../src/core/checkout.js';
+import { validateCheckout, hitungKembalianTunai, nextCounterSeq, resolveCheckoutPayments } from '../src/core/checkout.js';
 import { _format, readNumericInput } from '../src/ui/numeric-input.js';
+import { escapeHtml, parseDateInputLocal } from '../src/ui/utils.js';
+import { THEMES, getThemeMeta, getStoreInitials, DEFAULT_THEME_ID } from '../src/ui/theme.js';
 
 const fakeEvent = (key, { ctrl = false, alt = false, shift = false, target = null } = {}) => ({
   key,
@@ -21,6 +23,16 @@ test('matchKey normalisasi', () => {
   assert.equal(matchKey(fakeEvent('1', { alt: true })), 'alt+1');
   assert.equal(matchKey(fakeEvent('ArrowLeft', { alt: true })), 'alt+arrowleft');
   assert.equal(matchKey(fakeEvent('R', { ctrl: true, shift: true })), 'ctrl+shift+r');
+  assert.equal(matchKey(fakeEvent('F1')), 'f1');
+  assert.equal(matchKey(fakeEvent('F2')), 'f2');
+  assert.equal(matchKey(fakeEvent('F4')), 'f4');
+  assert.equal(matchKey(fakeEvent('F9')), 'f9');
+  assert.equal(matchKey(fakeEvent('F10')), 'f10');
+  assert.equal(matchKey(fakeEvent('=', { alt: true })), 'alt+=');
+  assert.equal(matchKey(fakeEvent('-', { alt: true })), 'alt+-');
+  assert.equal(matchKey(fakeEvent('H', { alt: true })), 'alt+h');
+  assert.equal(matchKey(fakeEvent('P', { alt: true })), 'alt+p');
+  assert.equal(matchKey(fakeEvent('R', { alt: true })), 'alt+r');
 });
 
 test('shortcut dieksekusi & preventDefault', () => {
@@ -118,6 +130,30 @@ test('validateCheckout mencegah transaksi ganda: hasil sama untuk input sama (id
   assert.deepEqual(validateCheckout(...args), validateCheckout(...args));
 });
 
+test('resolveCheckoutPayments mendukung 1-step Uang Pas, uang lebih, & split QRIS tanpa bentrok', () => {
+  // 1. Default uang pas langsung di input tunai (belum dikunci di list) -> valid lunas & kembalian 0
+  const pas = resolveCheckoutPayments([], 14500, 14500);
+  assert.deepEqual(pas, [{ metode: 'tunai', jumlah: 14500 }]);
+  assert.equal(validateCheckout([{ subtotal: 14500 }], pas, 14500).ok, true);
+  assert.equal(hitungKembalianTunai(pas, 14500), 0);
+
+  // 2. Kasir ketik uang lebih besar (20.000) -> kembalian 5.500
+  const lebih = resolveCheckoutPayments([], 20000, 14500);
+  assert.equal(hitungKembalianTunai(lebih, 14500), 5500);
+
+  // 3. Sudah bayar QRIS penuh -> pendingCash di input diabaikan
+  const qris = resolveCheckoutPayments([{ metode: 'qris', jumlah: 14500 }], 14500, 14500);
+  assert.deepEqual(qris, [{ metode: 'qris', jumlah: 14500 }]);
+
+  // 4. Split: tunai dikunci 10.000 + pendingCash 4.500
+  const split = resolveCheckoutPayments([{ metode: 'tunai', jumlah: 10000 }], 4500, 14500);
+  assert.equal(validateCheckout([{ subtotal: 14500 }], split, 14500).ok, true);
+
+  // 5. Nominal kurang -> gagal validasi kurang-bayar
+  const kurang = resolveCheckoutPayments([], 5000, 14500);
+  assert.equal(validateCheckout([{ subtotal: 14500 }], kurang, 14500).reason, 'kurang-bayar');
+});
+
 // ===== numeric-input (separator id-ID) =====
 
 test('_format: sesuai separator Indonesia (titik ribuan)', () => {
@@ -135,4 +171,51 @@ test('readNumericInput: buang separator & non-digit', () => {
   assert.equal(readNumericInput({ value: 'Rp 150.000,-' }), 150000);
   assert.equal(readNumericInput({ value: '' }), 0);
   assert.equal(readNumericInput(null), 0);
+});
+
+// ===== nextCounterSeq (INV-8 + resetStrukBulanan) =====
+
+test('nextCounterSeq: reset bulanan aktif -> kembali ke 1 saat ganti periode', () => {
+  assert.deepEqual(nextCounterSeq({ periode: '', next: 1 }, '2612', true), { periode: '2612', seq: 1, next: 2 });
+  assert.deepEqual(nextCounterSeq({ periode: '2612', next: 5 }, '2612', true), { periode: '2612', seq: 5, next: 6 });
+  assert.deepEqual(nextCounterSeq({ periode: '2612', next: 5 }, '2701', true), { periode: '2701', seq: 1, next: 2 });
+});
+
+test('nextCounterSeq: reset bulanan mati -> lanjut terus walau ganti bulan', () => {
+  assert.deepEqual(nextCounterSeq({ periode: '2612', next: 42 }, '2701', false), { periode: '2701', seq: 42, next: 43 });
+});
+
+// ===== utils (escapeHtml & parseDateInputLocal) =====
+
+test('escapeHtml mengamankan karakter spesial HTML', () => {
+  assert.equal(escapeHtml('<script>alert("x")</script>'), '&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;');
+  assert.equal(escapeHtml("A & 'B'"), 'A &amp; &#39;B&#39;');
+});
+
+test('parseDateInputLocal membuat batas awal & akhir hari lokal', () => {
+  const start = parseDateInputLocal('2026-12-14', false);
+  const end = parseDateInputLocal('2026-12-14', true);
+  const dStart = new Date(start);
+  const dEnd = new Date(end);
+  assert.equal(dStart.getFullYear(), 2026);
+  assert.equal(dStart.getMonth(), 11);
+  assert.equal(dStart.getDate(), 14);
+  assert.equal(dStart.getHours(), 0);
+  assert.equal(dEnd.getHours(), 23);
+  assert.equal(dEnd.getMinutes(), 59);
+});
+
+// ===== theme & store monogram =====
+
+test('theme helpers: 6 tema valid & fallback ke Slate Teal', () => {
+  assert.equal(DEFAULT_THEME_ID, 'slate-teal');
+  assert.equal(THEMES.length, 6);
+  assert.equal(getThemeMeta('midnight-emerald').name, 'Midnight Emerald');
+  assert.equal(getThemeMeta('tidak-ada').id, 'slate-teal');
+});
+
+test('getStoreInitials menghasilkan monogram 2 huruf', () => {
+  assert.equal(getStoreInitials('Toko Retail'), 'TR');
+  assert.equal(getStoreInitials('Sumber'), 'SU');
+  assert.equal(getStoreInitials(''), 'PR');
 });

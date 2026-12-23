@@ -1,9 +1,14 @@
 // Test: import produk CSV parser
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync, existsSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
 
 import {
-  detectDelimiter, parseCSV, mapHeader, parseAngka, rowToProduk, parseImportProduk, TEMPLATE_CSV
+  detectDelimiter, parseCSV, mapHeader, parseAngka, rowToProduk, parseImportProduk, TEMPLATE_CSV, suggestNextNumericSku
 } from '../src/core/importProduk.js';
 
 test('detectDelimiter: titik koma untuk Excel Indonesia', () => {
@@ -105,4 +110,36 @@ test('parseImportProduk: baris invalid di-skip, valid tetap masuk', () => {
   assert.equal(produkList.length, 2);
   assert.equal(skipped, 1);
   assert.equal(errors.length, 1);
+});
+
+test('parseImportProduk: dukung UTF-8 BOM dan kolom saldo awal hpp & stok', () => {
+  const csv = '\uFEFFbarcode;nama;kategori;satuan;hargaJual;stokMin;hpp;stok\n464;Rama Jumbo 40;KANTONG KRESEK;pcs;27000;1;23000;1';
+  const { produkList, errors, hasSaldoAwal } = parseImportProduk(csv);
+  assert.equal(errors.length, 0);
+  assert.equal(hasSaldoAwal, true);
+  assert.equal(produkList[0].barcode, '464');
+  assert.equal(produkList[0].hpp, 23000);
+  assert.equal(produkList[0].stok, 1);
+});
+
+test('parseImportProduk: file docs/olsera-produk-migrasi.csv terbaca lengkap 382 item tanpa error', (t) => {
+  const csvPath = join(__dirname, '..', 'docs', 'olsera-produk-migrasi.csv');
+  if (!existsSync(csvPath)) {
+    t.skip('file migrasi lokal di-gitignore');
+    return;
+  }
+  const text = readFileSync(csvPath, 'utf8');
+  const { produkList, errors, skipped, hasSaldoAwal } = parseImportProduk(text);
+  assert.equal(errors.length, 0);
+  assert.equal(skipped, 0);
+  assert.equal(hasSaldoAwal, true);
+  assert.equal(produkList.length, 382);
+  assert.ok(produkList.every(p => p.barcode && p.hargaJual > 0 && p.hpp >= 1 && p.stok >= 0));
+  assert.equal(new Set(produkList.map(p => p.barcode)).size, 382);
+});
+
+test('suggestNextNumericSku memilih angka SKU tertinggi + 1 dan fallback 1001', () => {
+  assert.equal(suggestNextNumericSku([]), '1001');
+  assert.equal(suggestNextNumericSku([{ barcode: 'ABC-9' }]), '1001');
+  assert.equal(suggestNextNumericSku([{ barcode: '215' }, { barcode: '7118' }, { barcode: 'SKU-9999' }]), '7119');
 });

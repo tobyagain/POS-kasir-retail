@@ -2,19 +2,20 @@
 // Output: array baris dengan { type, content, align?, size?, separator? }
 // Renderer (HTML/ESC-POS) mengubah dokumen ini jadi output final
 
-export function buildReceipt(sale, toko) {
+export function buildReceipt(sale, toko = {}) {
   const lines = [];
+  const infoToko = toko || {};
 
   // Header toko
-  lines.push({ type: 'text', content: toko.nama, align: 'center', size: 'large' });
-  if (toko.alamat) lines.push({ type: 'text', content: toko.alamat, align: 'center' });
-  if (toko.telp) lines.push({ type: 'text', content: toko.telp, align: 'center' });
+  lines.push({ type: 'text', content: infoToko.nama || 'Toko Saya', align: 'center', size: 'large' });
+  if (infoToko.alamat) lines.push({ type: 'text', content: infoToko.alamat, align: 'center' });
+  if (infoToko.telp) lines.push({ type: 'text', content: infoToko.telp, align: 'center' });
   lines.push({ type: 'separator' });
 
   // Info transaksi
   lines.push({ type: 'text', content: `No: ${sale.noStruk}` });
   lines.push({ type: 'text', content: `Tanggal: ${formatTanggal(sale.tanggal)}` });
-  lines.push({ type: 'text', content: `Kasir: ${sale.kasir}` });
+  lines.push({ type: 'text', content: `Kasir: ${sale.kasir || '-'}` });
   const isDelivery = sale.tipeOrder === 'delivery' || Boolean(sale.delivery);
   if (isDelivery) {
     const d = sale.delivery || {};

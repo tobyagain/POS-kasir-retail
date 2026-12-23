@@ -1,20 +1,27 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="id" data-theme="slate-teal">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#0284c7">
+  <meta name="theme-color" content="#0d9488">
   <title>POS Retail UMKM</title>
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('pos_ui_theme');
+        if (t) document.documentElement.dataset.theme = t;
+      } catch (e) {}
+    })();
+  </script>
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="stylesheet" href="src/ui/styles.css">
   <link rel="manifest" href="manifest.json">
   <script>
-    // Register Service Worker untuk offline support
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js')
-          .then(reg => console.log('SW registered'))
+        navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+          .then(() => console.log('SW registered'))
           .catch(err => console.warn('SW register failed', err));
       });
     }
@@ -22,58 +29,211 @@
 </head>
 <body>
   <div id="app">
-    <!-- Tab navigation -->
-    <nav class="tabs">
-      <button class="tab-btn active" data-tab="kasir">Kasir</button>
-      <button class="tab-btn" data-tab="produk">Produk</button>
-      <button class="tab-btn" data-tab="barang-masuk">Barang Masuk</button>
-      <button class="tab-btn" data-tab="stok">Stok</button>
-      <button class="tab-btn" data-tab="shift">Shift</button>
-      <button class="tab-btn" data-tab="kas">Kas</button>
-      <button class="tab-btn" data-tab="laporan">Laporan</button>
-      <button class="tab-btn" data-tab="pengaturan">Pengaturan</button>
-    </nav>
+    <aside id="sidebar" class="sidebar" aria-label="Navigasi samping">
+      <div class="sidebar-top">
+        <div class="sidebar-brand" title="POS Retail UMKM">
+          <div class="sidebar-brand-left">
+            <div id="brand-logo-slot" class="brand-logo-slot">PR</div>
+            <div class="sidebar-brand-text">
+              <div id="sidebar-store-name" class="sidebar-store-name">POS Retail</div>
+              <div class="sidebar-store-sub">POS Retail UMKM</div>
+            </div>
+          </div>
+          <button type="button" id="btn-toggle-sidebar" class="sidebar-toggle-btn" data-action-global="toggle-sidebar" title="Perluas / Ringkas Menu">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+              <path d="M9 3v18"></path>
+            </svg>
+          </button>
+        </div>
 
-    <!-- Tab content -->
-    <div id="tab-content">
-      <div class="tab-panel active" data-panel="kasir">
-        <!-- UI Kasir injected by kasir.js -->
+        <nav class="tabs sidebar-nav" aria-label="Navigasi utama">
+          <div class="nav-group">
+            <div class="nav-group-label">Transaksi</div>
+            <button type="button" class="tab-btn active" data-tab="kasir" data-shortcut="1" title="Kasir (Alt+1)">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="12" rx="2"></rect>
+                <path d="M7 20h10"></path>
+                <path d="M9 16v4"></path>
+                <path d="M15 16v4"></path>
+              </svg>
+              <span class="nav-label">Kasir</span>
+            </button>
+            <button type="button" class="tab-btn" data-tab="shift" data-shortcut="5" title="Shift (Alt+5)">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="9"></circle>
+                <polyline points="12 7 12 12 15 14"></polyline>
+              </svg>
+              <span class="nav-label">Shift</span>
+              <span id="rail-shift-dot" class="rail-shift-dot" aria-hidden="true"></span>
+            </button>
+            <button type="button" class="tab-btn" data-tab="kas" data-shortcut="6" title="Kas (Alt+6)">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="6" width="20" height="12" rx="2"></rect>
+                <circle cx="12" cy="12" r="2.5"></circle>
+                <path d="M6 12h.01"></path>
+                <path d="M18 12h.01"></path>
+              </svg>
+              <span class="nav-label">Kas</span>
+            </button>
+          </div>
+
+          <div class="nav-group">
+            <div class="nav-group-label">Inventori</div>
+            <button type="button" class="tab-btn" data-tab="produk" data-shortcut="2" title="Produk (Alt+2)">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"></path>
+                <path d="m3.3 7 8.7 5 8.7-5"></path>
+                <path d="M12 22V12"></path>
+              </svg>
+              <span class="nav-label">Produk</span>
+            </button>
+            <button type="button" class="tab-btn" data-tab="barang-masuk" data-shortcut="3" title="Barang Masuk (Alt+3)">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3v12"></path>
+                <path d="m8 11 4 4 4-4"></path>
+                <path d="M20 21H4"></path>
+              </svg>
+              <span class="nav-label nav-label-short">Masuk</span>
+              <span class="nav-label nav-label-full">Barang Masuk</span>
+            </button>
+            <button type="button" class="tab-btn" data-tab="stok" data-shortcut="4" title="Stok (Alt+4)">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+                <path d="M3 9h18"></path>
+                <path d="M9 21V9"></path>
+              </svg>
+              <span class="nav-label">Stok</span>
+            </button>
+          </div>
+
+          <div class="nav-group">
+            <div class="nav-group-label">Analitik</div>
+            <button type="button" class="tab-btn" data-tab="laporan" data-shortcut="7" title="Laporan (Alt+7)">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 3v18h18"></path>
+                <rect x="7" y="10" width="3" height="7" rx="1"></rect>
+                <rect x="12" y="6" width="3" height="11" rx="1"></rect>
+                <rect x="17" y="13" width="3" height="4" rx="1"></rect>
+              </svg>
+              <span class="nav-label">Laporan</span>
+            </button>
+          </div>
+        </nav>
       </div>
 
-      <div class="tab-panel" data-panel="produk">
-        <h1>Produk</h1>
-        <div id="produk-content"></div>
+      <div class="sidebar-footer">
+        <button type="button" id="btn-cycle-theme" class="rail-util-btn" data-action-global="cycle-theme" title="Ganti Tema Warna">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2"></path>
+            <path d="M12 20v2"></path>
+            <path d="m4.93 4.93 1.41 1.41"></path>
+            <path d="m17.66 17.66 1.41 1.41"></path>
+            <path d="M2 12h2"></path>
+            <path d="M20 12h2"></path>
+            <path d="m6.34 17.66-1.41 1.41"></path>
+            <path d="m19.07 4.93-1.41 1.41"></path>
+          </svg>
+          <span class="nav-label" id="rail-theme-label">Slate</span>
+        </button>
+        <button type="button" class="tab-btn" data-tab="pengaturan" data-shortcut="8" title="Pengaturan (Alt+8)">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"></path>
+          </svg>
+          <span class="nav-label nav-label-short">Setelan</span>
+          <span class="nav-label nav-label-full">Pengaturan</span>
+        </button>
+      </div>
+    </aside>
+
+    <div class="app-main">
+      <header class="context-bar">
+        <div class="context-left">
+          <span id="topbar-store-name" class="context-store">POS Retail</span>
+          <span class="context-sep" aria-hidden="true">/</span>
+          <span id="context-page-title" class="context-title">Kasir</span>
+        </div>
+        <div class="context-right">
+          <span class="context-pill context-pill--muted context-hide-sm">Offline Ready</span>
+          <span id="context-clock" class="context-pill context-pill--muted num context-hide-sm">--:--</span>
+          <button type="button" id="btn-shortcut-help" class="context-pill context-pill--btn context-hide-sm" data-action-global="toggle-shortcut-help" title="Daftar Shortcut Keyboard (F1)">Shortcut F1</button>
+          <button type="button" id="topbar-backup-pill" class="context-pill context-pill--warn" data-action-global="quick-backup" style="display:none;" title="Klik untuk backup database sekarang">Belum Backup</button>
+          <button type="button" id="topbar-shift-pill" class="shift-pill shift-pill--closed" data-action-global="goto-shift" title="Klik untuk kelola shift">
+            <span class="shift-dot"></span>
+            <span id="topbar-shift-text">Shift Tutup</span>
+          </button>
+        </div>
+      </header>
+
+      <main id="tab-content">
+        <div class="tab-panel active" data-panel="kasir"></div>
+        <div class="tab-panel" data-panel="produk"></div>
+        <div class="tab-panel" data-panel="barang-masuk"></div>
+        <div class="tab-panel" data-panel="stok"></div>
+        <div class="tab-panel" data-panel="shift"></div>
+        <div class="tab-panel" data-panel="kas"></div>
+        <div class="tab-panel" data-panel="laporan"></div>
+        <div class="tab-panel" data-panel="pengaturan"></div>
+      </main>
+    </div>
+  </div>
+
+  <div id="shortcut-modal" class="shortcut-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="shortcut-modal-title" hidden>
+    <div class="shortcut-modal">
+      <div class="shortcut-modal-head">
+        <div>
+          <h2 id="shortcut-modal-title" style="font-size:17px; margin:0; color:var(--text);">Daftar Shortcut Keyboard POS</h2>
+          <div style="font-size:12px; color:var(--text-mute); margin-top:2px;">Bebas bentrok dengan Chrome/Edge Windows · Tekan <kbd class="kbd-key">F1</kbd> atau <kbd class="kbd-key">Esc</kbd> untuk tutup</div>
+        </div>
+        <button type="button" class="secondary btn-sm" data-action-global="close-shortcut-help">Tutup</button>
       </div>
 
-      <div class="tab-panel" data-panel="barang-masuk">
-        <h1>Barang Masuk</h1>
-        <div id="barang-masuk-content"></div>
-      </div>
+      <div class="shortcut-sections">
+        <div class="shortcut-group">
+          <h3>Navigasi &amp; Bantuan</h3>
+          <div class="shortcut-item"><span>Kasir</span><span><kbd class="kbd-key">Alt+1</kbd></span></div>
+          <div class="shortcut-item"><span>Produk</span><span><kbd class="kbd-key">Alt+2</kbd></span></div>
+          <div class="shortcut-item"><span>Barang Masuk</span><span><kbd class="kbd-key">Alt+3</kbd></span></div>
+          <div class="shortcut-item"><span>Stok</span><span><kbd class="kbd-key">Alt+4</kbd></span></div>
+          <div class="shortcut-item"><span>Shift</span><span><kbd class="kbd-key">Alt+5</kbd></span></div>
+          <div class="shortcut-item"><span>Kas Laci</span><span><kbd class="kbd-key">Alt+6</kbd></span></div>
+          <div class="shortcut-item"><span>Laporan</span><span><kbd class="kbd-key">Alt+7</kbd></span></div>
+          <div class="shortcut-item"><span>Pengaturan</span><span><kbd class="kbd-key">Alt+8</kbd></span></div>
+          <div class="shortcut-item"><span>Daftar Shortcut Ini</span><span><kbd class="kbd-key">F1</kbd></span></div>
+        </div>
 
-      <div class="tab-panel" data-panel="stok">
-        <h1>Stok</h1>
-        <div id="stok-content"></div>
-      </div>
+        <div class="shortcut-group">
+          <h3>Katalog &amp; Keranjang (Kasir)</h3>
+          <div class="shortcut-item"><span>Fokus Cari / Scan Produk</span><span><kbd class="kbd-key">F2</kbd> / <kbd class="kbd-key">Ctrl+K</kbd></span></div>
+          <div class="shortcut-item"><span>Pilih &amp; Tambah Produk</span><span><kbd class="kbd-key">↑</kbd> <kbd class="kbd-key">↓</kbd> <kbd class="kbd-key">Enter</kbd></span></div>
+          <div class="shortcut-item"><span>Tambah / Kurangi Qty</span><span><kbd class="kbd-key">Alt+=</kbd> / <kbd class="kbd-key">Alt+-</kbd></span></div>
+          <div class="shortcut-item"><span>Edit Harga Item Terakhir</span><span><kbd class="kbd-key">F4</kbd></span></div>
+          <div class="shortcut-item"><span>Hapus Item Aktif</span><span><kbd class="kbd-key">Delete</kbd></span></div>
+          <div class="shortcut-item"><span>Bersihkan Keranjang</span><span><kbd class="kbd-key">Ctrl+B</kbd></span></div>
+          <div class="shortcut-item"><span>Riwayat Transaksi</span><span><kbd class="kbd-key">Alt+H</kbd></span></div>
+          <div class="shortcut-item"><span>Toggle Toko / Delivery</span><span><kbd class="kbd-key">Alt+D</kbd></span></div>
+        </div>
 
-      <div class="tab-panel" data-panel="shift">
-        <!-- UI Shift injected by shift.js -->
-      </div>
-
-      <div class="tab-panel" data-panel="kas">
-        <!-- UI Kas injected by kas.js -->
-      </div>
-
-      <div class="tab-panel" data-panel="laporan">
-        <!-- UI Laporan injected by laporan.js -->
-      </div>
-
-      <div class="tab-panel" data-panel="pengaturan">
-        <h1>Pengaturan</h1>
-        <div id="pengaturan-content"></div>
+        <div class="shortcut-group shortcut-group--full">
+          <h3>Pembayaran &amp; Struk (Kasir)</h3>
+          <div class="shortcut-item"><span>Diskon Nota</span><span><kbd class="kbd-key">F7</kbd></span></div>
+          <div class="shortcut-item"><span>Isi Nominal Tunai (+ Enter)</span><span><kbd class="kbd-key">F8</kbd></span></div>
+          <div class="shortcut-item"><span>Reset ke Tunai Uang Pas</span><span><kbd class="kbd-key">F9</kbd> / <kbd class="kbd-key">Alt+P</kbd></span></div>
+          <div class="shortcut-item"><span>QRIS Sisa Tagihan</span><span><kbd class="kbd-key">Alt+Q</kbd></span></div>
+          <div class="shortcut-item"><span>Transfer Sisa (Delivery / Aktif)</span><span><kbd class="kbd-key">Alt+T</kbd></span></div>
+          <div class="shortcut-item"><span>Hapus Pembayaran Terakhir</span><span><kbd class="kbd-key">Alt+Backspace</kbd></span></div>
+          <div class="shortcut-item"><span>BAYAR &amp; Cetak Struk</span><span><kbd class="kbd-key">Ctrl+Enter</kbd></span></div>
+          <div class="shortcut-item"><span>Cetak Ulang Struk Terakhir</span><span><kbd class="kbd-key">F10</kbd> / <kbd class="kbd-key">Alt+R</kbd></span></div>
+          <div class="shortcut-item"><span>Kembali ke Pencarian</span><span><kbd class="kbd-key">Esc</kbd></span></div>
+        </div>
       </div>
     </div>
   </div>
 
-  <script type="module" src="./src/app.js?v=20261223-2"></script>
+  <div id="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="./src/app.js?v=20261223-3"></script>
 </body>
 </html>

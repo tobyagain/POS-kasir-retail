@@ -1,9 +1,25 @@
-// UI Kas — Blue theme redesign
+// UI Kas — Ledger kas masuk/keluar non-penjualan dalam shift aktif
 import { catatCashflow, listCashflow, KATEGORI } from '../services/cashflowService.js';
 import { getShiftTerbuka } from '../services/shiftService.js';
 import { bindNumericInput, readNumericInput } from './numeric-input.js';
+import { escapeHtml, formatRupiah, formatWaktu, showToast } from './utils.js';
+
+function bindKasPanelDelegation() {
+  const panel = document.querySelector('[data-panel="kas"]');
+  if (!panel || panel.dataset.kasBound === '1') return;
+  panel.dataset.kasBound = '1';
+
+  panel.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-action-kas]');
+    if (!btn) return;
+    if (btn.dataset.actionKas === 'goto-shift') {
+      document.querySelector('[data-tab="shift"]')?.click();
+    }
+  });
+}
 
 export async function initKasUI() {
+  bindKasPanelDelegation();
   const shiftAktif = await getShiftTerbuka();
 
   if (!shiftAktif) {
@@ -17,18 +33,18 @@ export async function initKasUI() {
 function renderGuardShift() {
   const container = document.querySelector('[data-panel="kas"]');
   container.innerHTML = `
-    <div class="card" style="max-width:500px; margin:2rem auto; text-align:center; padding:2rem; background:#fef2f2; border:2px solid #fca5a5;">
-      <div style="font-size:48px; margin-bottom:1rem;">⚠️</div>
-      <h2 style="color:#dc2626; margin-bottom:0.5rem;">Tidak Ada Shift Terbuka</h2>
-      <p style="color:#dc2626; margin-bottom:1rem;">Buka shift dulu di tab <strong>Shift</strong>.</p>
-      <button class="primary" onclick="window.goToShift()">Ke Tab Shift</button>
+    <div style="margin:auto; max-width:440px; width:100%;">
+      <div class="card text-center" style="padding:2rem;">
+        <div class="badge badge-warning mb-1">Shift Belum Dibuka</div>
+        <h2 style="font-size:20px; margin:8px 0 6px;">Buka Shift untuk Catat Kas</h2>
+        <p class="page-subtitle" style="margin-bottom:1.25rem;">
+          Kas masuk dan keluar non-penjualan selalu terikat pada shift yang sedang berjalan.
+        </p>
+        <button class="primary" data-action-kas="goto-shift" style="width:100%; padding:12px;">Ke Tab Shift</button>
+      </div>
     </div>
   `;
 }
-
-window.goToShift = () => {
-  document.querySelector('[data-tab="shift"]').click();
-};
 
 async function renderKas(shift) {
   const cashflows = await listCashflow({ shiftId: shift.id });
@@ -39,118 +55,118 @@ async function renderKas(shift) {
 
   const container = document.querySelector('[data-panel="kas"]');
   container.innerHTML = `
-    <div style="height:calc(100vh - 120px); display:flex; flex-direction:column; overflow:hidden;">
-    <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:1rem; margin-bottom:1.5rem;">
-      <div class="card" style="background:linear-gradient(135deg, #dbeafe 0%, #bfdbfe 100%); border:2px solid #0284c7;">
-        <div style="font-size:12px; color:#1e40af; margin-bottom:4px;">SHIFT AKTIF</div>
-        <div style="font-size:18px; font-weight:700; color:#1e3a8a;">${shift.kasir}</div>
-        <div style="font-size:11px; color:#0284c7; margin-top:4px;">Modal: ${formatRupiah(shift.modalAwal)}</div>
-      </div>
-      <div class="card" style="background:#d1fae5; border:2px solid #10b981;">
-        <div style="font-size:12px; color:#047857; margin-bottom:4px;">💰 KAS MASUK</div>
-        <div style="font-size:24px; font-weight:700; color:#047857;">${formatRupiah(kasMasuk)}</div>
-          <div style="font-size:11px; color:#047857;">Tunai di laci · aktivitas ${formatRupiah(masuk)}</div>
-      </div>
-      <div class="card" style="background:#fee2e2; border:2px solid #dc2626;">
-        <div style="font-size:12px; color:#dc2626; margin-bottom:4px;">💸 KAS KELUAR</div>
-        <div style="font-size:24px; font-weight:700; color:#dc2626;">${formatRupiah(kasKeluar)}</div>
-          <div style="font-size:11px; color:#dc2626;">Tunai di laci · aktivitas ${formatRupiah(keluar)}</div>
-      </div>
-    </div>
-
-    <div style="flex:1; overflow-y:auto;">
-    <div style="display:grid; grid-template-columns:400px 1fr; gap:1.5rem;">
-      <!-- Kiri: Form Catat -->
-      <div class="card">
-        <h3 style="color:#0284c7; font-size:16px; margin-bottom:1rem;">📝 Catat Kas Masuk/Keluar</h3>
-        <form id="form-cashflow">
-          <div class="mb-1">
-            <label>Jenis <span class="text-red">*</span></label>
-            <select name="jenis" required id="select-jenis">
-              <option value="">-- Pilih --</option>
-              <option value="masuk">💰 Masuk</option>
-              <option value="keluar">💸 Keluar</option>
-            </select>
-          </div>
-          <div class="mb-1">
-            <label>Kategori <span class="text-red">*</span></label>
-            <select name="kategori" required id="select-kategori" disabled>
-              <option value="">-- Pilih Jenis Dulu --</option>
-            </select>
-          </div>
-          <div class="mb-1">
-            <label>Nominal (Rp) <span class="text-red">*</span></label>
-            <input type="text" inputmode="numeric" name="nominal" required style="font-size:16px; font-weight:600;">
-          </div>
-          <div class="mb-1">
-            <label>Keterangan</label>
-            <textarea name="keterangan" rows="2" placeholder="Opsional"></textarea>
-          </div>
-          <div class="mb-1">
-            <label>
-              <input type="checkbox" name="tunai" checked>
-              Transaksi Tunai (masuk/keluar laci kas)
-            </label>
-          </div>
-          <button type="submit" class="primary" style="width:100%;">Simpan</button>
-        </form>
+    <div class="page-shell">
+      <div class="page-header">
+        <div>
+          <h2 class="page-title">Kas &amp; Pengeluaran</h2>
+          <div class="page-subtitle">Catat kas masuk/keluar operasional, modal tambahan, atau prive pada shift aktif</div>
+        </div>
       </div>
 
-      <!-- Kanan: Riwayat -->
-      <div class="card">
-        <h3 style="color:#0284c7; font-size:16px; margin-bottom:1rem;">📋 Riwayat Cashflow Shift Ini</h3>
-        ${cashflows.length === 0 ? `
-          <div style="text-align:center; padding:3rem; color:#94a3b8;">
-            <div style="font-size:48px; margin-bottom:1rem;">💵</div>
-            <p>Belum ada transaksi kas</p>
+      <div class="page-scroll">
+        <div class="kpi-grid mb-2">
+          <div class="kpi-card kpi-card--accent">
+            <div class="kpi-label">Shift Aktif</div>
+            <div class="kpi-value" style="font-size:19px;">${escapeHtml(shift.kasir)}</div>
+            <div class="kpi-sub">Modal awal ${formatRupiah(shift.modalAwal)}</div>
           </div>
-        ` : `
-          <div style="max-height:500px; overflow-y:auto;">
-            ${cashflows.map(c => `
-              <div style="border:2px solid ${c.jenis === 'masuk' ? '#d1fae5' : '#fee2e2'}; border-radius:8px; padding:12px; margin-bottom:10px; background:${c.jenis === 'masuk' ? '#ecfdf5' : '#fef2f2'};">
-                <div style="display:flex; justify-content:space-between; align-items:start; margin-bottom:8px;">
-                  <div style="flex:1;">
-                    <div style="font-weight:700; font-size:14px; color:${c.jenis === 'masuk' ? '#047857' : '#dc2626'};">
-                      ${c.jenis === 'masuk' ? '💰 Masuk' : '💸 Keluar'} - ${c.kategori}
-                    </div>
-                    <div style="font-size:12px; color:#64748b; margin-top:2px;">${formatWaktu(c.tanggal)}</div>
-                  </div>
-                  <div style="font-size:20px; font-weight:700; color:${c.jenis === 'masuk' ? '#10b981' : '#dc2626'};">
-                    ${c.jenis === 'masuk' ? '+' : '-'}${formatRupiah(c.nominal)}
-                  </div>
-                </div>
-                ${c.keterangan ? `<div style="font-size:12px; color:#64748b; margin-top:4px;">${c.keterangan}</div>` : ''}
-                ${c.tunai ? `<div style="font-size:11px; color:#64748b; margin-top:4px;">💵 Tunai</div>` : ''}
+          <div class="kpi-card kpi-card--ok">
+            <div class="kpi-label">Kas Masuk Laci</div>
+            <div class="kpi-value" style="color:#065f46;">${formatRupiah(kasMasuk)}</div>
+            <div class="kpi-sub">Total aktivitas ${formatRupiah(masuk)}</div>
+          </div>
+          <div class="kpi-card kpi-card--danger">
+            <div class="kpi-label">Kas Keluar Laci</div>
+            <div class="kpi-value" style="color:var(--danger);">${formatRupiah(kasKeluar)}</div>
+            <div class="kpi-sub">Total aktivitas ${formatRupiah(keluar)}</div>
+          </div>
+        </div>
+
+        <div class="split-aside">
+          <div class="card">
+            <h3 class="card-title">Catat Kas Masuk / Keluar</h3>
+            <form id="form-cashflow">
+              <div class="mb-1">
+                <label>Jenis <span class="text-red">*</span></label>
+                <select name="jenis" required id="select-jenis" style="width:100%;">
+                  <option value="">-- Pilih --</option>
+                  <option value="masuk">Masuk</option>
+                  <option value="keluar">Keluar</option>
+                </select>
               </div>
-            `).join('')}
+              <div class="mb-1">
+                <label>Kategori <span class="text-red">*</span></label>
+                <select name="kategori" required id="select-kategori" disabled style="width:100%;">
+                  <option value="">-- Pilih Jenis Dulu --</option>
+                </select>
+              </div>
+              <div class="mb-1">
+                <label>Nominal (Rp) <span class="text-red">*</span></label>
+                <input type="text" inputmode="numeric" name="nominal" class="num" required style="width:100%; font-size:16px; font-weight:700; text-align:right;">
+              </div>
+              <div class="mb-1">
+                <label>Keterangan</label>
+                <textarea name="keterangan" rows="2" placeholder="Misal: Beli plastik lakban / listrik" style="width:100%;"></textarea>
+              </div>
+              <div class="mb-2">
+                <label style="display:flex; align-items:center; gap:8px; cursor:pointer; margin:0;">
+                  <input type="checkbox" name="tunai" checked>
+                  <span>Transaksi Tunai (memengaruhi laci kas)</span>
+                </label>
+              </div>
+              <button type="submit" class="primary" style="width:100%; padding:11px;">Simpan Cashflow</button>
+            </form>
           </div>
-        `}
+
+          <div class="card">
+            <h3 class="card-title">Riwayat Cashflow Shift Ini (${cashflows.length})</h3>
+            ${cashflows.length === 0 ? `
+              <div class="text-center text-gray" style="padding:3rem;">Belum ada transaksi kas pada shift ini</div>
+            ` : `
+              <div style="max-height:500px; overflow-y:auto; display:flex; flex-direction:column; gap:8px;">
+                ${cashflows.map(c => `
+                  <div style="border:1px solid ${c.jenis === 'masuk' ? 'var(--ok-border)' : 'var(--danger-border)'}; border-left:4px solid ${c.jenis === 'masuk' ? 'var(--ok)' : 'var(--danger)'}; border-radius:8px; padding:11px 14px; background:${c.jenis === 'masuk' ? 'var(--ok-soft)' : 'var(--danger-soft)'};">
+                    <div style="display:flex; justify-content:space-between; align-items:start; gap:10px;">
+                      <div style="flex:1;">
+                        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                          <span class="badge ${c.jenis === 'masuk' ? 'badge-success' : 'badge-danger'}">${c.jenis === 'masuk' ? 'Masuk' : 'Keluar'}</span>
+                          <strong style="font-size:13.5px; color:var(--text);">${escapeHtml(c.kategori)}</strong>
+                          <span class="badge badge-neutral">${c.tunai !== false ? 'Tunai Laci' : 'Non-Tunai'}</span>
+                        </div>
+                        <div style="font-size:12px; color:var(--text-soft); margin-top:4px;">${formatWaktu(c.tanggal)}${c.keterangan ? ` · ${escapeHtml(c.keterangan)}` : ''}</div>
+                      </div>
+                      <div class="num" style="font-size:17px; font-weight:800; color:${c.jenis === 'masuk' ? 'var(--ok)' : 'var(--danger)'}; white-space:nowrap;">
+                        ${c.jenis === 'masuk' ? '+' : '-'}${formatRupiah(c.nominal)}
+                      </div>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            `}
+          </div>
+        </div>
       </div>
-    </div>
-    </div>
     </div>
   `;
 
-  // Kategori dinamis saat pilih jenis
   const selectJenis = document.getElementById('select-jenis');
   const selectKategori = document.getElementById('select-kategori');
 
   selectJenis.addEventListener('change', () => {
     const jenis = selectJenis.value;
     selectKategori.disabled = !jenis;
-    
+
     if (jenis) {
       const kategoriList = KATEGORI[jenis] || [];
       selectKategori.innerHTML = `
         <option value="">-- Pilih Kategori --</option>
-        ${kategoriList.map(k => `<option value="${k}">${k}</option>`).join('')}
+        ${kategoriList.map(k => `<option value="${escapeHtml(k)}">${escapeHtml(k)}</option>`).join('')}
       `;
     } else {
       selectKategori.innerHTML = '<option value="">-- Pilih Jenis Dulu --</option>';
     }
   });
 
-  // Submit form
   const formCashflow = document.getElementById('form-cashflow');
   bindNumericInput(formCashflow.querySelector('[name="nominal"]'));
   formCashflow.onsubmit = async (e) => {
@@ -167,16 +183,16 @@ async function renderKas(shift) {
         tunai: form.tunai.checked
       });
 
-      alert('✅ Cashflow berhasil dicatat');
+      showToast('Cashflow berhasil dicatat', 'success');
       initKasUI();
     } catch (err) {
-      alert('❌ Gagal: ' + err.message);
+      showToast('Gagal: ' + err.message, 'error');
     }
   };
-  // Enter key handler untuk konsistensi
+
   const nominalInput = formCashflow.querySelector('[name="nominal"]');
   if (nominalInput) {
-    nominalInput.addEventListener('keypress', (e) => {
+    nominalInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
         formCashflow.querySelector('[name="keterangan"]')?.focus();
@@ -185,18 +201,4 @@ async function renderKas(shift) {
   }
 }
 
-function formatRupiah(n) {
-  return 'Rp ' + n.toLocaleString('id-ID');
-}
-
-function formatWaktu(ts) {
-  return new Date(ts).toLocaleString('id-ID', { 
-    day: '2-digit', 
-    month: 'short', 
-    hour: '2-digit', 
-    minute: '2-digit' 
-  });
-}
-
 window.initKasUI = initKasUI;
-window.goToShift = goToShift;

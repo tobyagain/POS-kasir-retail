@@ -1,5 +1,5 @@
 // Service Worker — cache offline
-const CACHE_NAME = 'pos-retail-v20261223-2';
+const CACHE_NAME = 'pos-retail-v20261223-3';
 
 // Detect base path (GitHub Pages = /repo-name/, localhost = /)
 const BASE = self.location.pathname.replace(/\/sw\.js$/, '/');
@@ -7,8 +7,13 @@ const BASE = self.location.pathname.replace(/\/sw\.js$/, '/');
 const ASSETS = [
   BASE,
   `${BASE}index.html`,
+  `${BASE}manifest.json`,
+  `${BASE}icon-192.png`,
+  `${BASE}icon-512.png`,
   `${BASE}src/app.js`,
   `${BASE}src/ui/styles.css`,
+  `${BASE}src/ui/theme.js`,
+  `${BASE}src/ui/utils.js`,
   `${BASE}src/data/db.js`,
   `${BASE}src/data/schema.js`,
   `${BASE}src/core/hpp.js`,
@@ -24,6 +29,7 @@ const ASSETS = [
   `${BASE}src/services/cashflowService.js`,
   `${BASE}src/services/stockService.js`,
   `${BASE}src/services/reportService.js`,
+  `${BASE}src/services/backupService.js`,
   `${BASE}src/services/printService.js`,
   `${BASE}src/services/archiveService.js`,
   `${BASE}src/print/renderHTML.js`,
@@ -53,7 +59,7 @@ const ASSETS = [
 self.addEventListener('install', (e) => {
   e.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
-      return cache.addAll(ASSETS);
+      return cache.addAll(ASSETS.map((url) => new Request(url, { cache: 'no-store' })));
     })
   );
   self.skipWaiting();
@@ -71,16 +77,23 @@ self.addEventListener('activate', (e) => {
   self.clients.claim();
 });
 
-// Fetch — network-first untuk JS module (hindari stale saat dev), cache-first lainnya
+// Fetch — network-first no-store untuk JS/CSS/HTML agar pembaruan langsung aktif, cache-first aset statis
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
-  const isJS = url.pathname.endsWith('.js');
+  const isDynamic =
+    e.request.mode === 'navigate' ||
+    url.pathname.endsWith('.js') ||
+    url.pathname.endsWith('.css') ||
+    url.pathname.endsWith('.html') ||
+    url.pathname === BASE;
 
-  if (isJS) {
+  if (isDynamic) {
     e.respondWith(
-      fetch(e.request).then((res) => {
-        const copy = res.clone();
-        caches.open(CACHE_NAME).then((c) => c.put(e.request, copy));
+      fetch(e.request.url, { cache: 'no-store' }).then((res) => {
+        if (res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((c) => c.put(e.request, copy));
+        }
         return res;
       }).catch(() => caches.match(e.request))
     );

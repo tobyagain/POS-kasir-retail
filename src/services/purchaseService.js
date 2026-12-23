@@ -2,6 +2,7 @@
 import { getByKey, transaction, generateId, formatNomorDokumen, getPeriode } from '../data/db.js';
 import { hitungHppBaru } from '../core/hpp.js';
 import { hitungTotalPembelian } from '../core/purchase.js';
+import { nextCounterSeq } from '../core/checkout.js';
 
 function money(value, name) {
   const n = Number(value);
@@ -31,9 +32,9 @@ export async function simpanBarangMasuk({ supplier, items, catatan }) {
     counterReq.onerror = () => tx.abort();
     counterReq.onsuccess = () => {
       const counter = counterReq.result?.value || { periode: '', next: 1 };
-      const seq = counter.periode !== periode ? 1 : counter.next;
+      const { seq, next } = nextCounterSeq(counter, periode, true);
       const noNota = formatNomorDokumen('BM', periode, seq);
-      stores.meta.put({ key: 'counterNota', value: { periode, next: seq + 1 } });
+      stores.meta.put({ key: 'counterNota', value: { periode, next } });
 
       savedPurchase = {
         id: generateId('pur'), noNota, tanggal: now, supplier: String(supplier).trim(),
@@ -49,7 +50,11 @@ export async function simpanBarangMasuk({ supplier, items, catatan }) {
         req.onerror = () => tx.abort();
         req.onsuccess = () => {
           const produk = req.result;
-          if (!produk) { tx.abort(); return; }
+          if (!produk) {
+            tx._abortError = new Error(`Produk tidak ditemukan: ${item.nama || item.produkId}`);
+            tx.abort();
+            return;
+          }
           const { hppBaru, stokBaru } = hitungHppBaru({
             stokLama: produk.stok, hppLama: produk.hpp,
             qtyMasuk: item.qty, hargaBeli: item.hargaBeli

@@ -8,3 +8,7 @@ dist/
 test/
 tools-shot-ui.cjs
 Capture.PNG
+
+# data toko lokal & hasil migrasi/backup (jangan di-push ke repo)
+docs/olsera-produk-migrasi.csv
+docs/pos-mirror-olsera-*.json
