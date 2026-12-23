@@ -9,7 +9,7 @@ import { bindNumericInput, readNumericInput } from './numeric-input.js';
 import { registerShortcut, focusElement } from './keyboardShortcuts.js';
 import { hitungTotalTagihan, validateDeliveryInput } from '../core/checkout.js';
 import { openCustomerDeliveryModal } from './customer-delivery-modal.js';
-import { openCheckoutModal } from './checkout-modal.js';
+import { openCheckoutModal, openTransactionDoneModal } from './checkout-modal.js';
 import { openItemEditModal } from './item-edit-modal.js';
 import { showInvoiceModal } from './invoice-modal.js';
 import { escapeHtml, formatRupiah, showToast } from './utils.js';
@@ -1022,25 +1022,10 @@ async function bayarTunaiUangPasInstan() {
     lastSaleId = savedSale?.id || null;
     produkList = await listProduk({ aktif: true });
 
-    let cetakGagal = false;
-    let cetakErrMsg = '';
-    if (savedSale) {
-      try {
-        await cetakStruk(savedSale);
-      } catch (err) {
-        console.error('Cetak gagal:', err);
-        cetakGagal = true;
-        cetakErrMsg = err.message;
-      }
-    }
-
-    resetKeranjang();
-    showToast(`Tunai pas ${savedSale?.noStruk || ''} tersimpan`, 'success');
-    if (cetakGagal) {
-      const actions = document.getElementById('after-sale-actions');
-      if (actions) actions.style.display = 'block';
-      showInlineError(`Transaksi tersimpan, tapi cetak gagal (${cetakErrMsg}). Gunakan Cetak Ulang.`);
-    }
+    resetKeranjang({ focusSearch: false });
+    await openTransactionDoneModal(savedSale, {
+      onClose: () => focusElement('#input-search-produk')
+    });
   } catch (err) {
     showInlineError('Gagal simpan: ' + err.message);
   } finally {

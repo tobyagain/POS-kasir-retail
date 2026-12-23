@@ -780,175 +780,16 @@ export function openCheckoutModal({
       if (typeof onComplete === 'function') {
         await onComplete(savedSale, { diskonNota: currentDiskon, ongkir: currentDelivery.ongkir });
       }
-      await renderDoneView(savedSale);
+      document.removeEventListener('keydown', onKeyDown, true);
+      overlay.remove();
+      await openTransactionDoneModal(savedSale, {
+        onClose: () => {
+          if (typeof onClose === 'function') onClose({ completedSale: savedSale });
+        }
+      });
     } catch (err) {
       showError('Gagal menyimpan transaksi: ' + err.message);
       setBusy(false);
-    }
-  }
-
-  // --- VIEW 2: TRANSAKSI SELESAI ---
-  async function renderDoneView(sale) {
-    view = 'done';
-    const isSaleDelivery = sale?.tipeOrder === 'delivery' || Boolean(sale?.delivery?.nama);
-    const noStruk = sale?.noStruk || sale?.noOrder || '-';
-    const metodeLabel = (Array.isArray(sale?.pembayaran) ? sale.pembayaran : [])
-      .map(p => capitalize(p.metode))
-      .filter((v, i, arr) => v && arr.indexOf(v) === i)
-      .join(' + ') || 'Tunai';
-    const kembalian = Number(sale?.kembalian || 0);
-    const totalNetto = Number(sale?.totalNetto || 0);
-
-    overlay.innerHTML = `
-      <div class="pos-modal pos-modal--done ${isSaleDelivery ? 'pos-modal--done-delivery' : ''}" data-modal-card>
-        <div class="pos-modal-head cm-done-head">
-          <div style="display:flex; align-items:center; gap:12px; min-width:0;">
-            <div class="cm-done-icon" aria-hidden="true">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="20 6 9 17 4 12"></polyline>
-              </svg>
-            </div>
-            <div style="min-width:0;">
-              <h2 id="cm-v2-title" class="pos-modal-title">Transaksi Berhasil</h2>
-              <div class="pos-modal-subtitle">No. Struk: <strong class="num">${escapeHtml(noStruk)}</strong> &middot; ${escapeHtml(metodeLabel)}</div>
-            </div>
-          </div>
-          <button type="button" class="pos-modal-close" data-cm-close aria-label="Tutup">&times;</button>
-        </div>
-
-        <div class="pos-modal-body" style="display:flex; flex-direction:column; gap:12px;">
-          <div class="cm-done-stats ${kembalian > 0 ? 'has-change' : ''}">
-            <div class="cm-done-stat">
-              <div class="kpi-label">Total Tagihan</div>
-              <div class="cm-done-val num">${formatRupiah(totalNetto)}</div>
-            </div>
-            <div class="cm-done-stat">
-              <div class="kpi-label">Metode Bayar</div>
-              <div class="cm-done-val" style="font-size:18px;">${escapeHtml(metodeLabel)}</div>
-            </div>
-            ${kembalian > 0 ? `
-              <div class="cm-done-stat cm-done-change">
-                <div class="kpi-label" style="color:var(--ok-text);">KEMBALIAN</div>
-                <div class="cm-done-change-val num">${formatRupiah(kembalian)}</div>
-              </div>
-            ` : ''}
-          </div>
-
-          <div id="cm-done-status" style="display:none;"></div>
-
-          ${isSaleDelivery ? `
-            <div class="cm-invoice-preview" data-cm-invoice-host></div>
-          ` : ''}
-        </div>
-
-        <div class="pos-modal-foot cm-done-foot">
-          ${isSaleDelivery ? `
-            <button type="button" class="primary" data-cm-action="copy-invoice">
-              Salin Invoice (Ctrl+V)
-            </button>
-            <button type="button" class="secondary" data-cm-action="download-invoice">
-              Download PNG
-            </button>
-            <button type="button" class="secondary" data-cm-action="print-receipt">
-              Cetak Struk <span class="shortcut-hint">F10 / Ctrl+P</span>
-            </button>
-            <button type="button" class="secondary" id="cm-btn-new-trx" data-cm-close>
-              Transaksi Baru <span class="shortcut-hint">Enter / Esc</span>
-            </button>
-          ` : `
-            <button type="button" class="secondary" data-cm-action="invoice-modal">
-              Invoice PNG
-            </button>
-            <button type="button" class="secondary" id="cm-btn-print" data-cm-action="print-receipt">
-              Cetak Struk <span class="shortcut-hint">F10 / Ctrl+P</span>
-            </button>
-            <button type="button" class="primary" id="cm-btn-new-trx" data-cm-close style="flex:1 1 200px;">
-              Transaksi Baru <span class="shortcut-hint shortcut-hint--invert">Enter / Esc</span>
-            </button>
-          `}
-        </div>
-      </div>
-    `;
-
-    const statusEl = overlay.querySelector('#cm-done-status');
-
-    if (isSaleDelivery) {
-      try {
-        let tokoValue = { nama: 'Toko Saya', alamat: '', telp: '', rekening: '' };
-        const tokoMeta = await getByKey('meta', 'toko');
-        if (tokoMeta?.value) tokoValue = { ...tokoValue, ...tokoMeta.value };
-        const data = buildInvoiceData(sale, tokoValue);
-        completedCanvas = renderInvoiceCanvas(data);
-        completedCanvas.style.cssText = 'max-width:100%; height:auto; display:block; margin:0 auto; border:1px solid var(--border); border-radius:8px; background:#fff;';
-        const host = overlay.querySelector('[data-cm-invoice-host]');
-        if (host) {
-          host.innerHTML = '';
-          host.appendChild(completedCanvas);
-        }
-      } catch (err) {
-        setStatusBanner(statusEl, `Gagal membuat preview invoice: ${err.message}`, 'error');
-      }
-      showToast(`Transaksi delivery ${noStruk} tersimpan`, 'success');
-      overlay.querySelector('[data-cm-action="copy-invoice"]')?.focus();
-    } else {
-      showToast(`Transaksi ${noStruk} tersimpan`, 'success');
-      try {
-        await cetakStruk(sale);
-        setStatusBanner(statusEl, 'Struk telah dikirim ke printer.', 'ok');
-      } catch (err) {
-        console.error('Cetak gagal:', err);
-        setStatusBanner(statusEl, `Transaksi tersimpan, tapi cetak gagal (${err.message}). Gunakan tombol Cetak Ulang Struk.`, 'warn');
-        const btnPrint = overlay.querySelector('#cm-btn-print');
-        if (btnPrint) {
-          btnPrint.innerHTML = 'Cetak Ulang Struk <span class="shortcut-hint">F10</span>';
-          btnPrint.classList.add('cm-btn-reprint');
-        }
-      }
-      overlay.querySelector('#cm-btn-new-trx')?.focus();
-    }
-  }
-
-  async function handlePrintReceipt() {
-    if (!completedSale) return;
-    const statusEl = overlay.querySelector('#cm-done-status');
-    try {
-      await cetakStruk(completedSale);
-      setStatusBanner(statusEl, 'Perintah cetak struk dikirim.', 'ok');
-    } catch (err) {
-      setStatusBanner(statusEl, `Gagal cetak struk: ${err.message}`, 'error');
-    }
-  }
-
-  async function handleCopyInvoice() {
-    if (!completedCanvas) return;
-    const statusEl = overlay.querySelector('#cm-done-status');
-    const btn = overlay.querySelector('[data-cm-action="copy-invoice"]');
-    if (btn) btn.disabled = true;
-    setStatusBanner(statusEl, 'Menyalin gambar invoice ke clipboard…', 'info');
-    try {
-      const res = await copyInvoiceImageToClipboard(completedCanvas);
-      if (res?.ok) {
-        setStatusBanner(statusEl, 'Tersalin ke clipboard — tinggal Ctrl+V di WhatsApp.', 'ok');
-      } else {
-        setStatusBanner(statusEl, `Gagal menyalin gambar${res?.message ? ` (${res.message})` : ''}. Gunakan Download PNG.`, 'error');
-      }
-    } catch (err) {
-      setStatusBanner(statusEl, `Gagal menyalin gambar (${err.message}). Gunakan Download PNG.`, 'error');
-    } finally {
-      if (btn) btn.disabled = false;
-    }
-  }
-
-  async function handleDownloadInvoice() {
-    if (!completedCanvas || !completedSale) return;
-    const statusEl = overlay.querySelector('#cm-done-status');
-    const noDoc = completedSale.noStruk || completedSale.noOrder || 'invoice';
-    const filename = `invoice-${sanitizeFilename(noDoc)}.png`;
-    try {
-      await downloadInvoiceImage(completedCanvas, filename);
-      setStatusBanner(statusEl, `PNG berhasil diunduh: ${filename}`, 'ok');
-    } catch (err) {
-      setStatusBanner(statusEl, `Gagal download PNG: ${err.message}`, 'error');
     }
   }
 
@@ -960,30 +801,6 @@ export function openCheckoutModal({
   // --- EVENTS ---
   const onKeyDown = (e) => {
     if (isSubModalOpen()) return;
-
-    if (view === 'done') {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        closeModal();
-        return;
-      }
-      if (e.key === 'F10' || (e.ctrlKey && e.key.toLowerCase() === 'p')) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        handlePrintReceipt();
-        return;
-      }
-      if (e.key === 'Enter' && !e.ctrlKey && !e.altKey) {
-        const activeBtn = document.activeElement?.closest?.('button[data-cm-action]');
-        if (!activeBtn) {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          closeModal();
-        }
-      }
-      return;
-    }
 
     // View checkout
     if (e.key === 'Escape') {
@@ -1119,13 +936,233 @@ export function openCheckoutModal({
     }
     if (action === 'save-pending') savePendingDeliveryOrder();
     if (action === 'submit') submitCheckout();
-    if (action === 'copy-invoice') handleCopyInvoice();
-    if (action === 'download-invoice') handleDownloadInvoice();
-    if (action === 'print-receipt') handlePrintReceipt();
-    if (action === 'invoice-modal' && completedSale) {
-      showInvoiceModal(completedSale, { onCetakStruk: () => cetakStruk(completedSale) });
-    }
   });
 
   renderCheckoutView();
+}
+
+const DONE_MODAL_ID = 'transaction-done-modal';
+
+export async function openTransactionDoneModal(sale, { onClose } = {}) {
+  document.getElementById(DONE_MODAL_ID)?.remove();
+
+  const isSaleDelivery = sale?.tipeOrder === 'delivery' || Boolean(sale?.delivery?.nama);
+  const noStruk = sale?.noStruk || sale?.noOrder || '-';
+  const metodeLabel = (Array.isArray(sale?.pembayaran) ? sale.pembayaran : [])
+    .map(p => capitalize(p.metode))
+    .filter((v, i, arr) => v && arr.indexOf(v) === i)
+    .join(' + ') || 'Tunai';
+  const totalNetto = Number(sale?.totalNetto || 0);
+  const dibayar = Number(sale?.dibayar ?? totalNetto);
+  const kembalian = Number(sale?.kembalian || 0);
+  let completedCanvas = null;
+
+  const printerIcon = `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>`;
+  const plusIcon = `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>`;
+  const checkIcon = `<svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
+
+  const overlay = document.createElement('div');
+  overlay.id = DONE_MODAL_ID;
+  overlay.className = 'pos-modal-backdrop';
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-labelledby', 'tdm-title');
+
+  if (isSaleDelivery) {
+    overlay.innerHTML = `
+      <div class="pos-modal pos-modal--done pos-modal--done-delivery" data-modal-card>
+        <div class="pos-modal-head cm-done-head">
+          <div style="display:flex; align-items:center; gap:12px; min-width:0;">
+            <div class="cm-olsera-check cm-olsera-check--sm">${checkIcon}</div>
+            <div style="min-width:0;">
+              <h2 id="tdm-title" class="pos-modal-title">Transaksi Berhasil</h2>
+              <div class="pos-modal-subtitle">No. Struk: <strong class="num">${escapeHtml(noStruk)}</strong> &middot; ${escapeHtml(metodeLabel)}</div>
+            </div>
+          </div>
+          <button type="button" class="pos-modal-close" data-tdm-close aria-label="Tutup">&times;</button>
+        </div>
+
+        <div class="pos-modal-body" style="display:flex; flex-direction:column; gap:12px;">
+          <div class="cm-olsera-figures cm-olsera-figures--inline">
+            <div class="cm-olsera-figure">
+              <div class="cm-olsera-fig-label">Total Pembayaran</div>
+              <div class="cm-olsera-fig-val num">${formatAngka(dibayar)}</div>
+              ${dibayar !== totalNetto ? `<div class="cm-olsera-fig-sub num">Tagihan ${formatRupiah(totalNetto)}</div>` : ''}
+            </div>
+            <div class="cm-olsera-figure">
+              <div class="cm-olsera-fig-label">Kembalian</div>
+              <div class="cm-olsera-fig-val num ${kembalian > 0 ? 'cm-olsera-fig-val--ok' : ''}">${formatAngka(kembalian)}</div>
+            </div>
+          </div>
+
+          <div id="cm-done-status" style="display:none;"></div>
+          <div class="cm-invoice-preview" data-cm-invoice-host></div>
+        </div>
+
+        <div class="pos-modal-foot cm-done-foot">
+          <button type="button" class="primary" data-tdm-action="copy-invoice">
+            Salin Invoice (Ctrl+V)
+          </button>
+          <button type="button" class="secondary" data-tdm-action="download-invoice">
+            Download PNG
+          </button>
+          <button type="button" class="cm-btn-cetak-resi cm-btn-cetak-resi--compact" data-tdm-action="print-receipt">
+            ${printerIcon}
+            <span>Cetak Resi</span>
+            <span class="shortcut-hint shortcut-hint--invert">F10 / Ctrl+P</span>
+          </button>
+          <button type="button" class="cm-btn-baru cm-btn-baru--compact" id="cm-btn-new-trx" data-tdm-close>
+            ${plusIcon}
+            <span>Baru</span>
+            <span class="shortcut-hint shortcut-hint--invert">Enter</span>
+          </button>
+        </div>
+      </div>
+    `;
+  } else {
+    overlay.innerHTML = `
+      <div class="pos-modal pos-modal--done pos-modal--done-olsera" data-modal-card>
+        <div class="cm-olsera-done">
+          <div class="cm-olsera-check">${checkIcon}</div>
+          <h2 id="tdm-title" class="cm-olsera-nostruk num">${escapeHtml(noStruk)}</h2>
+          <div class="cm-olsera-meta">${escapeHtml(metodeLabel)}${dibayar !== totalNetto ? ` &middot; Tagihan <span class="num">${formatRupiah(totalNetto)}</span>` : ''}</div>
+
+          <div class="cm-olsera-figures">
+            <div class="cm-olsera-figure">
+              <div class="cm-olsera-fig-label">Total Pembayaran</div>
+              <div class="cm-olsera-fig-val num">${formatAngka(dibayar)}</div>
+            </div>
+            <div class="cm-olsera-figure">
+              <div class="cm-olsera-fig-label">Kembalian</div>
+              <div class="cm-olsera-fig-val num ${kembalian > 0 ? 'cm-olsera-fig-val--ok' : ''}">${formatAngka(kembalian)}</div>
+            </div>
+          </div>
+
+          <div id="cm-done-status" style="display:none; width:100%;"></div>
+
+          <div class="cm-olsera-actions">
+            <button type="button" class="cm-btn-cetak-resi" data-tdm-action="print-receipt">
+              ${printerIcon}
+              <span>Cetak Resi</span>
+              <span class="shortcut-hint shortcut-hint--invert">F10 / Ctrl+P</span>
+            </button>
+            <button type="button" class="cm-btn-baru" id="cm-btn-new-trx" data-tdm-close>
+              ${plusIcon}
+              <span>Baru</span>
+              <span class="shortcut-hint shortcut-hint--invert">Enter / Esc</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  document.body.appendChild(overlay);
+  const statusEl = overlay.querySelector('#cm-done-status');
+
+  const closeDone = () => {
+    document.removeEventListener('keydown', onDoneKeyDown, true);
+    overlay.remove();
+    if (typeof onClose === 'function') onClose({ completedSale: sale });
+  };
+
+  async function handlePrintReceipt() {
+    if (!sale) return;
+    try {
+      await cetakStruk(sale);
+      setStatusBanner(statusEl, 'Perintah cetak resi dikirim.', 'ok');
+    } catch (err) {
+      setStatusBanner(statusEl, `Gagal cetak resi: ${err.message}`, 'error');
+    }
+  }
+
+  async function handleCopyInvoice() {
+    if (!completedCanvas) return;
+    const btn = overlay.querySelector('[data-tdm-action="copy-invoice"]');
+    if (btn) btn.disabled = true;
+    setStatusBanner(statusEl, 'Menyalin gambar invoice ke clipboard…', 'info');
+    try {
+      const res = await copyInvoiceImageToClipboard(completedCanvas);
+      if (res?.ok) {
+        setStatusBanner(statusEl, 'Tersalin ke clipboard — tinggal Ctrl+V di WhatsApp.', 'ok');
+      } else {
+        setStatusBanner(statusEl, `Gagal menyalin gambar${res?.message ? ` (${res.message})` : ''}. Gunakan Download PNG.`, 'error');
+      }
+    } catch (err) {
+      setStatusBanner(statusEl, `Gagal menyalin gambar (${err.message}). Gunakan Download PNG.`, 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function handleDownloadInvoice() {
+    if (!completedCanvas || !sale) return;
+    const filename = `invoice-${sanitizeFilename(noStruk)}.png`;
+    try {
+      await downloadInvoiceImage(completedCanvas, filename);
+      setStatusBanner(statusEl, `PNG berhasil diunduh: ${filename}`, 'ok');
+    } catch (err) {
+      setStatusBanner(statusEl, `Gagal download PNG: ${err.message}`, 'error');
+    }
+  }
+
+  const onDoneKeyDown = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      closeDone();
+      return;
+    }
+    if (e.key === 'F10' || (e.ctrlKey && e.key.toLowerCase() === 'p')) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      handlePrintReceipt();
+      return;
+    }
+    if (e.key === 'Enter' && !e.ctrlKey && !e.altKey) {
+      const activeBtn = document.activeElement?.closest?.('button[data-tdm-action]');
+      if (!activeBtn) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        closeDone();
+      }
+    }
+  };
+  document.addEventListener('keydown', onDoneKeyDown, true);
+
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay || e.target.closest('[data-tdm-close]')) {
+      closeDone();
+      return;
+    }
+    const btn = e.target.closest('[data-tdm-action]');
+    if (!btn) return;
+    const action = btn.dataset.tdmAction;
+    if (action === 'print-receipt') handlePrintReceipt();
+    if (action === 'copy-invoice') handleCopyInvoice();
+    if (action === 'download-invoice') handleDownloadInvoice();
+  });
+
+  if (isSaleDelivery) {
+    try {
+      let tokoValue = { nama: 'Toko Saya', alamat: '', telp: '', rekening: '' };
+      const tokoMeta = await getByKey('meta', 'toko');
+      if (tokoMeta?.value) tokoValue = { ...tokoValue, ...tokoMeta.value };
+      const data = buildInvoiceData(sale, tokoValue);
+      completedCanvas = renderInvoiceCanvas(data);
+      completedCanvas.style.cssText = 'max-width:100%; height:auto; display:block; margin:0 auto; border:1px solid var(--border); border-radius:8px; background:#fff;';
+      const host = overlay.querySelector('[data-cm-invoice-host]');
+      if (host) {
+        host.innerHTML = '';
+        host.appendChild(completedCanvas);
+      }
+    } catch (err) {
+      setStatusBanner(statusEl, `Gagal membuat preview invoice: ${err.message}`, 'error');
+    }
+    showToast(`Transaksi delivery ${noStruk} tersimpan`, 'success');
+    overlay.querySelector('[data-tdm-action="copy-invoice"]')?.focus();
+  } else {
+    showToast(`Transaksi ${noStruk} tersimpan`, 'success');
+    overlay.querySelector('#cm-btn-new-trx')?.focus();
+  }
 }
