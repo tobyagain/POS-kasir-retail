@@ -1,14 +1,16 @@
 // Modal Pop-up Edit Item Keranjang (Qty, Harga Satuan, Diskon Item, Hapus)
 import { bindNumericInput, readNumericInput } from './numeric-input.js';
+import { resolveHargaProduk } from '../core/wholesale.js';
 import { escapeHtml, formatRupiah } from './utils.js';
 
 const MODAL_ID = 'item-edit-modal';
 
-export function openItemEditModal(item, { onSave, onDelete } = {}) {
+export function openItemEditModal(item, { onSave, onDelete, produk = null } = {}) {
   if (!item) return;
   document.getElementById(MODAL_ID)?.remove();
 
   let qty = Math.max(1, Math.floor(Number(item.qty) || 1));
+  let hargaTouched = Boolean(item.hargaManual);
   const initialHarga = Math.max(0, Math.floor(Number(item.hargaJualSnapshot) || 0));
   const initialDiskon = Math.max(0, Math.floor(Number(item.diskonItem) || 0));
   const hppRef = Number(item.hppSnapshot);
@@ -105,8 +107,13 @@ export function openItemEditModal(item, { onSave, onDelete } = {}) {
     diskon: readNumericInput(inputDiskon)
   });
 
-  const updatePreview = () => {
-    const v = readValues();
+  const updatePreview = ({ qtyChanged = false } = {}) => {
+    let v = readValues();
+    if (qtyChanged && !hargaTouched && produk) {
+      const resolved = resolveHargaProduk(produk, Math.max(1, v.qty));
+      inputHarga.value = resolved.harga.toLocaleString('id-ID');
+      v = readValues();
+    }
     const bruto = Math.max(0, v.qty) * Math.max(0, v.harga);
     const netto = Math.max(0, bruto - Math.max(0, v.diskon));
     if (subtotalEl) subtotalEl.textContent = formatRupiah(netto);
@@ -154,9 +161,9 @@ export function openItemEditModal(item, { onSave, onDelete } = {}) {
     if (typeof onSave === 'function') {
       onSave({
         qty: v.qty,
-        hargaJualSnapshot: v.harga,
-        diskonItem: v.diskon,
-        subtotal: bruto - v.diskon
+        harga: v.harga,
+        diskon: v.diskon,
+        hargaTouched
       });
     }
   };
@@ -165,7 +172,7 @@ export function openItemEditModal(item, { onSave, onDelete } = {}) {
     const current = Math.max(1, readNumericInput(inputQty) || 1);
     const next = Math.max(1, current + delta);
     inputQty.value = next.toLocaleString('id-ID');
-    updatePreview();
+    updatePreview({ qtyChanged: true });
   };
 
   const onKeyDown = (e) => {
@@ -185,8 +192,13 @@ export function openItemEditModal(item, { onSave, onDelete } = {}) {
   };
   document.addEventListener('keydown', onKeyDown, true);
 
+  inputQty.addEventListener('input', () => updatePreview({ qtyChanged: true }));
+  inputHarga.addEventListener('input', () => {
+    hargaTouched = true;
+    updatePreview();
+  });
+  inputDiskon.addEventListener('input', () => updatePreview());
   [inputQty, inputHarga, inputDiskon].forEach((el) => {
-    el.addEventListener('input', updatePreview);
     el.addEventListener('focus', () => el.select());
   });
 

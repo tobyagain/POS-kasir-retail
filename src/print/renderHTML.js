@@ -1,6 +1,8 @@
 // renderHTML.js — render dokumen struk ke HTML untuk window.print()
 // Mendukung 58mm (32 karakter) dan 80mm (48 karakter)
 
+const ALIGN_ALLOWLIST = ['left', 'center', 'right'];
+
 export function renderHTML(receiptDoc, width = '58') {
   const charWidth = width === '80' ? 48 : 32;
   const paperWidth = width === '80' ? '80mm' : '58mm';
@@ -13,8 +15,9 @@ export function renderHTML(receiptDoc, width = '58') {
     } else if (line.type === 'text') {
       const trimmedLen = String(line.content || '').trim().length;
       const isLargeFit = line.size === 'large' && width !== '80' && trimmedLen > 16;
+      const align = ALIGN_ALLOWLIST.includes(line.align) ? line.align : 'left';
       const cls = [
-        line.align || 'left',
+        align,
         line.size === 'large' ? 'large' : '',
         isLargeFit ? 'large-fit' : '',
         isLargeFit && trimmedLen <= 24 ? 'nowrap' : '',

@@ -17,6 +17,7 @@ import { listHeldOrders, deleteHeldOrder } from '../services/holdOrderService.js
 import { formatJam } from './utils.js';
 import { buildWaOrderMessage, buildWaUrl, formatPhoneToWa } from '../core/whatsapp.js';
 import { getByKey } from '../data/db.js';
+import { openExternalUrl } from '../services/desktopBridge.js';
 
 let activeFilter = 'semua'; // 'semua' | 'belum_bayar' | 'hold' | 'diproses' | 'dikirim' | 'selesai'
 let searchQuery = '';
@@ -768,7 +769,7 @@ export async function showDeliveryList() {
           return;
         }
         const url = buildWaUrl(phone, buildWaOrderMessage(order, cachedToko));
-        window.open(url, '_blank', 'noopener,noreferrer');
+        await openExternalUrl(url);
         inlineFeedback = { type: 'ok', text: `Membuka WhatsApp untuk ${order.delivery?.nama || order.noOrder || 'pelanggan'}.` };
         renderFeedback();
       } else if (action === 'invoice-pending') {
@@ -827,7 +828,7 @@ export async function showDeliveryList() {
           return;
         }
         const url = buildWaUrl(phone, buildWaOrderMessage(sale, cachedToko));
-        window.open(url, '_blank', 'noopener,noreferrer');
+        await openExternalUrl(url);
         inlineFeedback = { type: 'ok', text: `Membuka WhatsApp untuk ${sale.delivery?.nama || sale.noStruk || 'pelanggan'}.` };
         renderFeedback();
       } else if (action === 'cetak') {

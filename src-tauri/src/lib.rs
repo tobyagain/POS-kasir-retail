@@ -262,6 +262,73 @@ mod win32_print {
     }
 }
 
+#[cfg(target_os = "windows")]
+mod win32_shell {
+    use std::ptr;
+
+    const SW_SHOWNORMAL: i32 = 1;
+
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            hwnd: *mut core::ffi::c_void,
+            operation: *const u16,
+            file: *const u16,
+            parameters: *const u16,
+            directory: *const u16,
+            show_cmd: i32,
+        ) -> isize;
+    }
+
+    fn to_wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    pub fn open_url(url: &str) -> Result<(), String> {
+        let wide_op = to_wide("open");
+        let wide_url = to_wide(url);
+        let result = unsafe {
+            ShellExecuteW(
+                ptr::null_mut(),
+                wide_op.as_ptr(),
+                wide_url.as_ptr(),
+                ptr::null(),
+                ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if result > 32 {
+            Ok(())
+        } else {
+            Err(format!(
+                "Gagal membuka tautan eksternal via Windows shell (kode {result})."
+            ))
+        }
+    }
+}
+
+/// Buka tautan WhatsApp eksternal (strict allowlist `https://wa.me/`) langsung melalui Windows shell API.
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://wa.me/")
+        || trimmed.len() > 4096
+        || trimmed.chars().any(|c| c.is_control())
+    {
+        return Err("Tautan eksternal tidak valid atau tidak diizinkan.".to_string());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        win32_shell::open_url(trimmed)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = trimmed;
+        Err("Pembukaan tautan eksternal otomatis hanya tersedia di Windows.".to_string())
+    }
+}
+
 /// Kembalikan daftar printer lokal & jaringan yang terinstal di Windows.
 #[tauri::command]
 fn list_printers() -> Result<Vec<String>, String> {
@@ -455,6 +522,7 @@ pub fn run() {
             get_app_version,
             check_for_update,
             install_update,
+            open_external_url,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

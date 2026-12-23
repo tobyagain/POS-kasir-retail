@@ -13,6 +13,7 @@ import {
   pickDesktopBackupFolder,
   getDesktopAppVersion,
   checkDesktopUpdate,
+  openExternalUrl,
 } from '../src/services/desktopBridge.js';
 import { buildUpdaterManifest } from '../scripts/generate-updater-manifest.mjs';
 import { renderESCPOS } from '../src/print/renderESCPOS.js';
@@ -43,6 +44,13 @@ describe('desktopBridge (non-Tauri / browser / Node fallback)', () => {
   it('getDesktopAppVersion() returns empty string and checkDesktopUpdate() returns null outside desktop app', async () => {
     assert.equal(await getDesktopAppVersion(), '');
     assert.equal(await checkDesktopUpdate(), null);
+  });
+
+  it('openExternalUrl() is exported and rejects non-wa.me URLs', async () => {
+    assert.equal(typeof openExternalUrl, 'function');
+    await assert.rejects(() => openExternalUrl('https://evil.example/'), /wa\.me/);
+    await assert.rejects(() => openExternalUrl('javascript:alert(1)'), /wa\.me/);
+    await assert.rejects(() => openExternalUrl(''), /wa\.me/);
   });
 
   it('concatEscposBytes merges receipt bytes and openDrawer command accurately', () => {
@@ -77,7 +85,7 @@ describe('Tauri v2 configuration & icons integrity', () => {
 
     assert.equal(conf.$schema, 'https://schema.tauri.app/config/2');
     assert.equal(conf.productName, 'POS Retail UMKM');
-    assert.equal(conf.version, '1.1.0');
+    assert.equal(conf.version, '1.1.1');
     assert.equal(conf.identifier, 'id.umkm.posretail');
     assert.equal(conf.build.beforeBuildCommand, 'node scripts/prepare-tauri-dist.mjs');
     assert.equal(conf.build.frontendDist, '../dist-tauri');
@@ -99,6 +107,16 @@ describe('Tauri v2 configuration & icons integrity', () => {
       assert.ok(fs.existsSync(iconPath), `Missing icon file: ${relIcon}`);
       assert.ok(fs.statSync(iconPath).size > 0, `Empty icon file: ${relIcon}`);
     }
+  });
+
+  it('src-tauri/src/lib.rs defines and registers open_external_url safely without cmd.exe', () => {
+    const libRs = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri', 'src', 'lib.rs'), 'utf8');
+    assert.ok(libRs.includes('fn open_external_url('), 'open_external_url command must exist');
+    assert.ok(libRs.includes('ShellExecuteW'), 'open_external_url should use ShellExecuteW on Windows');
+    assert.ok(libRs.includes('trimmed.starts_with("https://wa.me/")'), 'open_external_url must enforce wa.me allowlist');
+    assert.ok(!libRs.includes('cmd.exe'), 'open_external_url must not invoke cmd.exe');
+    const handlerMatch = libRs.match(/tauri::generate_handler!\[([\s\S]*?)\]/);
+    assert.ok(handlerMatch && handlerMatch[1].includes('open_external_url'), 'open_external_url must be registered in generate_handler!');
   });
 
   it('prepare-tauri-dist.mjs excludes Markdown docs from runtime bundle', () => {

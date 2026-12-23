@@ -19,6 +19,7 @@ import {
 } from '../src/core/productSearch.js';
 import { buildShippingLabel } from '../src/core/shippingLabel.js';
 import { renderESCPOS } from '../src/print/renderESCPOS.js';
+import { renderHTML } from '../src/print/renderHTML.js';
 
 const EMOJI_RE = /\p{Extended_Pictographic}/u;
 
@@ -399,5 +400,22 @@ describe('shippingLabel.js — label pengiriman 58mm tanpa harga', () => {
         `ESC/POS 58mm line exceeds 32 chars (${line.length}): "${line}"`
       );
     }
+  });
+});
+
+describe('renderHTML.js — alignment allowlist hardening', () => {
+  it('allows left/center/right and falls back invalid line.align to left', () => {
+    const html = renderHTML([
+      { type: 'text', align: 'center', content: 'TENGAH' },
+      { type: 'text', align: 'right', content: 'KANAN' },
+      { type: 'text', align: 'left', content: 'KIRI' },
+      { type: 'text', align: 'center" onclick="alert(1)', content: 'SERANG' },
+    ], '58');
+
+    assert.ok(html.includes('<div class="center">TENGAH</div>'));
+    assert.ok(html.includes('<div class="right">KANAN</div>'));
+    assert.ok(html.includes('<div class="left">KIRI</div>'));
+    assert.ok(html.includes('<div class="left">SERANG</div>'));
+    assert.equal(html.includes('onclick='), false);
   });
 });

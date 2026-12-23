@@ -3,7 +3,7 @@ import { cariByBarcode, listProduk } from '../services/productService.js';
 import { simpanPenjualan, getPenjualan } from '../services/saleService.js';
 import { getShiftTerbuka } from '../services/shiftService.js';
 import { cetakStruk } from '../services/printService.js';
-import { buatPendingDelivery, countPendingDelivery, updatePendingDelivery, getPendingDelivery } from '../services/deliveryOrderService.js';
+import { buatPendingDelivery, countPendingDelivery, updatePendingDelivery, getPendingDelivery, lunasiPendingDelivery } from '../services/deliveryOrderService.js';
 import { listPenjualan } from '../services/saleService.js';
 import { resolveHargaProduk } from '../core/wholesale.js';
 import { filterAndSortProducts, computeTopProductCounts } from '../core/productSearch.js';
@@ -87,6 +87,7 @@ function createEmptyDeliveryForm() {
     telepon: '',
     alamat: '',
     kurir: 'Kurir Lokal',
+    resi: '',
     catatan: '',
     ongkir: 0
   };
@@ -840,6 +841,7 @@ function openDeliveryModal({ onAfterApply, focusField = 'search' } = {}) {
         telepon: data.telepon || '',
         alamat: data.alamat || '',
         kurir: data.kurir || 'Kurir Lokal',
+        resi: data.resi ?? deliveryForm.resi ?? '',
         catatan: data.catatan || '',
         ongkir: Number(data.ongkir || 0)
       };
@@ -1088,6 +1090,7 @@ function openCheckout() {
     diskonNota: getDiskonNota(),
     shiftAktif,
     metodeAktif: metodeBayarAktif,
+    editingPendingOrder: editingPendingOrder ? { ...editingPendingOrder } : null,
     onDeliveryUpdated: (updated) => {
       if (updated && typeof updated === 'object') {
         deliveryForm = {
@@ -1096,6 +1099,7 @@ function openCheckout() {
           telepon: updated.telepon || '',
           alamat: updated.alamat || '',
           kurir: updated.kurir || 'Kurir Lokal',
+          resi: updated.resi ?? deliveryForm.resi ?? '',
           catatan: updated.catatan || '',
           ongkir: Number(updated.ongkir || 0)
         };
@@ -1118,6 +1122,8 @@ function openCheckout() {
     },
     onComplete: async (savedSale) => {
       lastSaleId = savedSale?.id || null;
+      editingPendingOrder = null;
+      syncEditBannerUI();
       produkList = await listProduk({ aktif: true });
       resetKeranjang({ focusSearch: false });
       await refreshDeliveryBadge();
@@ -1151,21 +1157,51 @@ async function bayarTunaiUangPasInstan() {
   setQuickButtonsDisabled(true);
   clearInlineError();
   try {
-    const savedSale = await simpanPenjualan({
-      shiftId: shiftAktif.id,
-      items: keranjang,
-      diskonNota: getDiskonNota(),
-      ongkir: 0,
-      tipeOrder: 'walkin',
-      delivery: null,
-      pembayaran: [{ metode: 'tunai', jumlah: total }],
-      kasir: shiftAktif.kasir
-    });
+    let savedSale;
+    const pembayaran = [{ metode: 'tunai', jumlah: total }];
+    if (editingPendingOrder?.id) {
+      await updatePendingDelivery(editingPendingOrder.id, {
+        items: keranjang.map(it => ({ ...it })),
+        diskonNota: getDiskonNota(),
+        ongkir: Number(deliveryForm.ongkir || 0),
+        delivery: {
+          customerId: deliveryForm.customerId || null,
+          nama: deliveryForm.nama.trim(),
+          telepon: String(deliveryForm.telepon || '').trim(),
+          alamat: deliveryForm.alamat.trim(),
+          kurir: String(deliveryForm.kurir || 'Kurir Lokal').trim() || 'Kurir Lokal',
+          resi: String(deliveryForm.resi || '').trim(),
+          catatan: String(deliveryForm.catatan || '').trim(),
+          statusKirim: 'menunggu_bayar'
+        },
+        kasir: shiftAktif?.kasir || ''
+      });
+      const { sale } = await lunasiPendingDelivery(editingPendingOrder.id, {
+        shiftId: shiftAktif.id,
+        pembayaran,
+        kasir: shiftAktif.kasir
+      });
+      savedSale = sale;
+      editingPendingOrder = null;
+      syncEditBannerUI();
+    } else {
+      savedSale = await simpanPenjualan({
+        shiftId: shiftAktif.id,
+        items: keranjang,
+        diskonNota: getDiskonNota(),
+        ongkir: 0,
+        tipeOrder: 'walkin',
+        delivery: null,
+        pembayaran,
+        kasir: shiftAktif.kasir
+      });
+    }
 
     lastSaleId = savedSale?.id || null;
     produkList = await listProduk({ aktif: true });
 
     resetKeranjang({ focusSearch: false });
+    await refreshDeliveryBadge();
     await openTransactionDoneModal(savedSale, {
       onClose: () => focusElement('#input-search-produk')
     });
@@ -1215,7 +1251,7 @@ async function saveEditedPendingDelivery() {
         telepon: String(deliveryForm.telepon || '').trim(),
         alamat: deliveryForm.alamat.trim(),
         kurir: String(deliveryForm.kurir || 'Kurir Lokal').trim() || 'Kurir Lokal',
-        resi: '',
+        resi: String(deliveryForm.resi || '').trim(),
         catatan: String(deliveryForm.catatan || '').trim(),
         statusKirim: 'menunggu_bayar'
       },
@@ -1243,12 +1279,33 @@ function cancelEditPendingDelivery() {
   showToast(`Edit ${noOrder} dibatalkan`, 'info');
 }
 
+async function activateKasirTabAndSync() {
+  document.querySelectorAll('.tab-btn').forEach((t) => {
+    t.classList.toggle('active', t.dataset.tab === 'kasir');
+  });
+  document.querySelectorAll('.tab-panel').forEach((p) => {
+    p.classList.toggle('active', p.dataset.panel === 'kasir');
+  });
+  const titleEl = document.getElementById('context-page-title');
+  if (titleEl) titleEl.textContent = 'Kasir';
+
+  await initKasirUI();
+  clearInlineError();
+  focusElement('#input-search-produk');
+}
+
 async function editPendingDeliveryOrder(orderId) {
   const shiftTerbaru = await getShiftTerbuka();
   shiftAktif = shiftTerbaru;
   if (!shiftTerbaru) {
     showToast('Buka shift terlebih dahulu sebelum mengedit order', 'warn');
     return false;
+  }
+
+  if (editingPendingOrder && editingPendingOrder.id === orderId) {
+    await activateKasirTabAndSync();
+    showToast('Order ini sedang diedit', 'info');
+    return true;
   }
 
   const order = await getPendingDelivery(orderId);
@@ -1258,7 +1315,11 @@ async function editPendingDeliveryOrder(orderId) {
   }
 
   let prevHeld = null;
-  if (keranjang.length > 0) {
+  let canceledPrevNoOrder = null;
+  if (editingPendingOrder && editingPendingOrder.id !== orderId) {
+    canceledPrevNoOrder = editingPendingOrder.noOrder;
+    editingPendingOrder = null;
+  } else if (keranjang.length > 0) {
     prevHeld = saveHeldOrder({
       items: keranjang,
       diskonNota: getDiskonNota(),
@@ -1271,7 +1332,19 @@ async function editPendingDeliveryOrder(orderId) {
     produkList = await listProduk({ aktif: true });
   }
 
-  keranjang = Array.isArray(order.items) ? order.items.map(it => ({ ...it })) : [];
+  keranjang = Array.isArray(order.items) ? order.items.map(it => {
+    const mapped = { ...it };
+    if (mapped.hargaManual === undefined) {
+      const produk = produkList.find(p => p.id === mapped.produkId);
+      if (produk) {
+        const resolved = resolveHargaProduk(produk, mapped.qty);
+        if (Number(mapped.hargaJualSnapshot) !== resolved.harga) {
+          mapped.hargaManual = true;
+        }
+      }
+    }
+    return mapped;
+  }) : [];
   diskonNota = Math.max(0, Math.round(Number(order.diskonNota) || 0));
   const dlv = order.delivery || {};
   deliveryForm = {
@@ -1281,6 +1354,7 @@ async function editPendingDeliveryOrder(orderId) {
     telepon: dlv.telepon || '',
     alamat: dlv.alamat || '',
     kurir: dlv.kurir || 'Kurir Lokal',
+    resi: dlv.resi || '',
     catatan: dlv.catatan || '',
     ongkir: Number(order.ongkir || 0)
   };
@@ -1288,21 +1362,11 @@ async function editPendingDeliveryOrder(orderId) {
   activeCartIndex = keranjang.length - 1;
   selectedResultIndex = -1;
 
-  const kasirTab = document.querySelector('.tab-btn[data-tab="kasir"]');
-  if (kasirTab && !kasirTab.classList.contains('active')) {
-    kasirTab.click();
-  } else if (!document.getElementById('kasir-root')) {
-    await initKasirUI();
-  } else {
-    syncHeaderCustomerUI();
-    syncEditBannerUI();
-    clearInlineError();
-    renderKeranjang();
-    await refreshDeliveryBadge();
-  }
-  focusElement('#input-search-produk');
+  await activateKasirTabAndSync();
 
-  if (prevHeld) {
+  if (canceledPrevNoOrder) {
+    showToast(`Perubahan belum disimpan pada ${canceledPrevNoOrder} dibatalkan`, 'info');
+  } else if (prevHeld) {
     showToast(`${prevHeld.label} otomatis diparkir — mengedit ${editingPendingOrder.noOrder}`, 'info');
   } else {
     showToast(`Mengedit ${editingPendingOrder.noOrder}`, 'info');
@@ -1372,25 +1436,14 @@ async function loadRepeatOrderToKasir(order) {
     telepon: dlv.telepon || '',
     alamat: dlv.alamat || '',
     kurir: dlv.kurir || 'Kurir Lokal',
+    resi: dlv.resi || '',
     catatan: dlv.catatan || '',
     ongkir: Number(order.ongkir || 0)
   };
   activeCartIndex = keranjang.length - 1;
   selectedResultIndex = -1;
 
-  const kasirTab = document.querySelector('.tab-btn[data-tab="kasir"]');
-  if (kasirTab && !kasirTab.classList.contains('active')) {
-    kasirTab.click();
-  } else if (!document.getElementById('kasir-root')) {
-    await initKasirUI();
-  } else {
-    syncHeaderCustomerUI();
-    syncEditBannerUI();
-    clearInlineError();
-    renderKeranjang();
-    await refreshDeliveryBadge();
-  }
-  focusElement('#input-search-produk');
+  await activateKasirTabAndSync();
 
   if (skippedNames.length > 0) {
     showToast(`${skippedNames.length} produk tidak aktif dilewati: ${skippedNames.join(', ')}`, 'warn', 4500);
@@ -1446,7 +1499,7 @@ async function simpanPendingDeliveryCepat() {
         telepon: String(deliveryForm.telepon || '').trim(),
         alamat: deliveryForm.alamat.trim(),
         kurir: String(deliveryForm.kurir || 'Kurir Lokal').trim() || 'Kurir Lokal',
-        resi: '',
+        resi: String(deliveryForm.resi || '').trim(),
         catatan: String(deliveryForm.catatan || '').trim(),
         statusKirim: 'menunggu_bayar'
       },
@@ -1559,6 +1612,7 @@ async function resumeHeldOrder(orderId) {
   deliveryForm = order.deliveryForm && typeof order.deliveryForm === 'object'
     ? { ...createEmptyDeliveryForm(), ...order.deliveryForm }
     : createEmptyDeliveryForm();
+  editingPendingOrder = null;
   activeCartIndex = keranjang.length - 1;
   selectedResultIndex = -1;
 
@@ -1566,6 +1620,7 @@ async function resumeHeldOrder(orderId) {
     await initKasirUI();
   } else {
     syncHeaderCustomerUI();
+    syncEditBannerUI();
     clearInlineError();
     renderKeranjang();
     await refreshDeliveryBadge();
@@ -1844,24 +1899,22 @@ function openEditItem(index) {
   const item = keranjang[index];
   if (!item) return;
   setActiveCartRow(index);
+  const produk = produkList.find(p => p.id === item.produkId) || null;
   openItemEditModal(item, {
-    onSave: ({ qty, hargaJualSnapshot, diskonItem, subtotal }) => {
+    produk,
+    onSave: ({ qty, harga, diskon, hargaTouched }) => {
       const target = keranjang[index];
       if (!target) return;
-      const hargaBerubah = hargaJualSnapshot !== target.hargaJualSnapshot;
       target.qty = qty;
-      target.diskonItem = diskonItem;
-      if (hargaBerubah) {
-        target.hargaManual = true;
+      target.diskonItem = diskon;
+      target.hargaManual = Boolean(hargaTouched);
+      target.hargaJualSnapshot = harga;
+      if (target.hargaManual) {
         target.isGrosir = false;
-        target.hargaJualSnapshot = hargaJualSnapshot;
-        target.subtotal = subtotal;
       } else {
-        target.hargaJualSnapshot = hargaJualSnapshot;
-        const produk = produkList.find(p => p.id === target.produkId);
-        applyWholesalePrice(target, produk);
-        recalcCartItem(target);
+        applyWholesalePrice(target, produkList.find(p => p.id === target.produkId));
       }
+      recalcCartItem(target);
       renderKeranjang();
       focusElement('#input-search-produk');
     },

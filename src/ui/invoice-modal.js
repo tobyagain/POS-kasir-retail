@@ -8,6 +8,7 @@ import {
 } from '../print/renderInvoiceImage.js';
 import { buildWaOrderMessage, buildWaUrl, formatPhoneToWa } from '../core/whatsapp.js';
 import { cetakLabelPengiriman } from '../services/printService.js';
+import { openExternalUrl } from '../services/desktopBridge.js';
 
 const MODAL_ID = 'invoice-modal-overlay';
 
@@ -83,7 +84,7 @@ export async function showInvoiceModal(record, { onCetakStruk } = {}) {
   try {
     const logoMeta = await getByKey('meta', 'tokoLogo');
     const logoVal = logoMeta?.value;
-    if (typeof logoVal === 'string' && logoVal.startsWith('data:image/')) {
+    if (typeof logoVal === 'string' && /^data:image\/(png|jpe?g|webp);base64,/i.test(logoVal)) {
       logoImage = await preloadLogoImage(logoVal, 600);
     }
   } catch (err) {
@@ -251,11 +252,11 @@ export async function showInvoiceModal(record, { onCetakStruk } = {}) {
 
   const btnOpenWa = overlay.querySelector('[data-invoice-action="open-wa"]');
   if (btnOpenWa) {
-    btnOpenWa.addEventListener('click', () => {
+    btnOpenWa.addEventListener('click', async () => {
       try {
         const message = buildWaOrderMessage(record, tokoValue);
         const url = buildWaUrl(data.delivery.telepon, message);
-        window.open(url, '_blank', 'noopener,noreferrer');
+        await openExternalUrl(url);
         const waPhone = formatPhoneToWa(data.delivery.telepon);
         setStatus(
           statusEl,

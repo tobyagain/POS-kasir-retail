@@ -157,3 +157,22 @@ export async function checkDesktopUpdate() {
 export async function installDesktopUpdate() {
   return invokeTauri('install_update');
 }
+
+/**
+ * Buka tautan WhatsApp eksternal (strict allowlist `https://wa.me/`) secara aman.
+ * Di aplikasi desktop (.exe) memakai native ShellExecuteW tanpa cmd.exe; fallback ke window.open.
+ */
+export async function openExternalUrl(url) {
+  if (typeof url !== 'string' || !url.startsWith('https://wa.me/')) {
+    throw new Error('Hanya tautan WhatsApp (https://wa.me/) yang diizinkan.');
+  }
+  if (isDesktopApp()) {
+    try {
+      await invokeTauri('open_external_url', { url });
+      return;
+    } catch (err) {
+      console.warn('Gagal membuka URL via Tauri, fallback ke window.open:', err);
+    }
+  }
+  window.open(url, '_blank', 'noopener,noreferrer');
+}

@@ -223,7 +223,7 @@ export async function refreshTopbar() {
     if (sideStoreEl) sideStoreEl.textContent = storeName;
 
     const logoSlot = document.getElementById('brand-logo-slot');
-    const logoDataUrl = typeof logoRec?.value === 'string' && logoRec.value.startsWith('data:image/')
+    const logoDataUrl = typeof logoRec?.value === 'string' && /^data:image\/(png|jpe?g|webp);base64,/i.test(logoRec.value)
       ? logoRec.value
       : '';
     if (logoSlot) {

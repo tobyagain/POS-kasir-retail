@@ -9,6 +9,7 @@ import {
 } from '../services/customerService.js';
 import { parseImportPelanggan } from '../core/importPelanggan.js';
 import { buildWaUrl, formatPhoneToWa } from '../core/whatsapp.js';
+import { openExternalUrl } from '../services/desktopBridge.js';
 import { escapeHtml, formatRupiah, formatWaktu, showToast } from './utils.js';
 
 const PAGE_STEP = 50;
@@ -206,7 +207,7 @@ async function renderDetail(customer) {
         <h3 class="pelanggan-detail-name">${escapeHtml(customer.nama)}</h3>
         <div class="pelanggan-detail-phone">
           <span class="num">${escapeHtml(customer.telepon || 'No. HP belum diisi')}</span>
-          ${waHref ? `<a class="secondary btn-sm pelanggan-wa-link" href="${escapeHtml(waHref)}" target="_blank" rel="noopener noreferrer">Buka WA</a>` : ''}
+          ${waHref ? `<button type="button" class="secondary btn-sm pelanggan-wa-link" data-action-pelanggan="open-wa" data-wa-url="${escapeHtml(waHref)}">Buka WA</button>` : ''}
         </div>
       </div>
       <div class="pelanggan-detail-actions">
@@ -529,8 +530,20 @@ function openImportModal() {
   fileInput?.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const text = await file.text();
-    const { valid, errors } = parseImportPelanggan(text, file.name);
+    let valid = [];
+    let errors = [];
+    try {
+      const text = await file.text();
+      ({ valid, errors } = parseImportPelanggan(text, file.name));
+    } catch (err) {
+      pendingImportRecords = [];
+      previewEl.innerHTML = `
+        <div class="notice-danger" style="font-size:13px;">
+          Gagal membaca atau memproses file import: ${escapeHtml(err?.message || 'Error tidak diketahui')}
+        </div>
+      `;
+      return;
+    }
     pendingImportRecords = valid;
 
     if (valid.length === 0) {
@@ -616,6 +629,16 @@ function bindPelangganDelegation() {
 
     if (action === 'add') {
       openCustomerFormModal(null);
+      return;
+    }
+    if (action === 'open-wa') {
+      const waUrl = btn.dataset.waUrl;
+      if (!waUrl) return;
+      try {
+        await openExternalUrl(waUrl);
+      } catch (err) {
+        showToast('Gagal membuka WhatsApp: ' + err.message, 'error');
+      }
       return;
     }
     if (action === 'import') {

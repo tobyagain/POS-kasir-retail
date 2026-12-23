@@ -3119,6 +3119,18 @@ kbd.kbd-key {
   border-color: var(--accent);
 }
 
+.kasir-olsera-hold-btn {
+  color: var(--accent-text);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.kasir-olsera-hold-btn:hover {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+
 .kasir-olsera-title-slot {
   flex: 1;
   min-width: 0;
@@ -3418,6 +3430,14 @@ kbd.kbd-key {
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.02em;
+}
+
+.kot-item {
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .kot-qty {
@@ -3861,6 +3881,7 @@ kbd.kbd-key {
   font-weight: 700;
   color: var(--text);
   line-height: 1.28;
+  padding-right: 26px;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -3870,9 +3891,9 @@ kbd.kbd-key {
 
 .produk-card-olsera-foot {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
 }
 
 .olsera-stok-num {
@@ -3890,6 +3911,8 @@ kbd.kbd-key {
 }
 
 .olsera-price-num {
+  margin-left: auto;
+  flex-shrink: 0;
   font-size: 13px;
   font-weight: 800;
   color: var(--accent-text);
@@ -4283,6 +4306,18 @@ kbd.kbd-key {
   border-color: var(--danger);
 }
 
+.cm-v2-key--double {
+  font-size: 24px;
+  letter-spacing: -0.02em;
+  background: var(--surface-3);
+}
+
+.cm-v2-key--double:hover {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
 /* Mode QRIS / TRANSFER / KARTU / PENDING */
 .cm-v2-info-wrap,
 .cm-v2-split-wrap {
@@ -4305,6 +4340,13 @@ kbd.kbd-key {
   flex-direction: column;
   align-items: center;
   gap: 8px;
+}
+
+.cm-v2-info-card--pending {
+  max-width: 540px;
+  border-color: var(--warn-border);
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
 }
 
 .cm-v2-info-icon {
@@ -4691,19 +4733,7 @@ kbd.kbd-key {
    Wave 2 — Kasir Catalog/Cart Polish, Delivery List, Pelanggan CRM, Grosir
    ===================================================================== */
 
-/* Kasir: clamp 2 baris, badge qty di keranjang, titik grosir, stok kosong */
-.olsera-prod-name {
-  font-size: 12.5px;
-  font-weight: 700;
-  color: var(--text);
-  line-height: 1.28;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  word-break: break-word;
-}
-
+/* Kasir: badge qty di keranjang, titik grosir, stok kosong */
 .olsera-prod-qty-badge {
   display: inline-flex;
   align-items: center;
@@ -4737,11 +4767,12 @@ kbd.kbd-key {
 .olsera-prod-grosir-dot {
   display: inline-flex;
   align-items: center;
-  padding: 1px 5px;
+  padding: 1px 4px;
   border-radius: 999px;
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.01em;
+  line-height: 1.2;
   background: var(--info-soft);
   color: var(--info-text);
   border: 1px solid var(--info-border);

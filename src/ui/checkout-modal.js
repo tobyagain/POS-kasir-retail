@@ -2,7 +2,7 @@
 import { getByKey } from '../data/db.js';
 import { simpanPenjualan } from '../services/saleService.js';
 import { upsertPelanggan } from '../services/customerService.js';
-import { buatPendingDelivery } from '../services/deliveryOrderService.js';
+import { buatPendingDelivery, updatePendingDelivery, lunasiPendingDelivery } from '../services/deliveryOrderService.js';
 import { cetakStruk } from '../services/printService.js';
 import { bindNumericInput, readNumericInput } from './numeric-input.js';
 import { openCustomerDeliveryModal } from './customer-delivery-modal.js';
@@ -23,6 +23,24 @@ import { showInvoiceModal } from './invoice-modal.js';
 import { escapeHtml, formatRupiah, showToast } from './utils.js';
 
 const MODAL_ID = 'checkout-modal';
+const LOGO_DATA_URL_RE = /^data:image\/(png|jpe?g|webp);base64,/i;
+
+function preloadLogoImage(dataUrl, timeoutMs = 600) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (img) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(img);
+    };
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    const img = new Image();
+    img.onload = () => finish(img.width > 0 && img.height > 0 ? img : null);
+    img.onerror = () => finish(null);
+    img.src = dataUrl;
+  });
+}
 
 const METHOD_META = {
   cash: {
@@ -98,6 +116,7 @@ export function openCheckoutModal({
   diskonNota = 0,
   shiftAktif = null,
   metodeAktif = ['tunai', 'qris'],
+  editingPendingOrder = null,
   onDeliveryUpdated,
   onEditDelivery,
   onComplete,
@@ -117,6 +136,7 @@ export function openCheckoutModal({
     telepon: String(deliveryForm?.telepon || ''),
     alamat: String(deliveryForm?.alamat || ''),
     kurir: String(deliveryForm?.kurir || 'Kurir Lokal'),
+    resi: String(deliveryForm?.resi || ''),
     catatan: String(deliveryForm?.catatan || ''),
     ongkir: Number.isSafeInteger(Number(deliveryForm?.ongkir)) && Number(deliveryForm?.ongkir) >= 0
       ? Number(deliveryForm.ongkir)
@@ -205,6 +225,7 @@ export function openCheckoutModal({
           telepon: String(data.telepon || ''),
           alamat: String(data.alamat || ''),
           kurir: String(data.kurir || 'Kurir Lokal'),
+          resi: String(data.resi ?? currentDelivery.resi ?? ''),
           catatan: String(data.catatan || ''),
           ongkir: Number(data.ongkir || 0)
         };
@@ -224,6 +245,7 @@ export function openCheckoutModal({
           telepon: '',
           alamat: '',
           kurir: 'Kurir Lokal',
+          resi: '',
           catatan: '',
           ongkir: 0
         };
@@ -511,8 +533,12 @@ export function openCheckoutModal({
     const meta = METHOD_META[selectedMode] || METHOD_META.cash;
     const isDlv = hasDeliveryData();
     const saranTunai = selectedMode === 'cash' ? hitungSaranUangTunai(total) : [];
-    const dlvBadgeText = isDlv
-      ? [currentDelivery.nama.trim(), currentDelivery.ongkir > 0 ? `Ongkir ${formatRupiah(currentDelivery.ongkir)}` : '']
+    const dlvBadgeText = isDlv || editingPendingOrder?.noOrder
+      ? [
+          editingPendingOrder?.noOrder ? `Edit ${editingPendingOrder.noOrder}` : '',
+          currentDelivery.nama.trim(),
+          currentDelivery.ongkir > 0 ? `Ongkir ${formatRupiah(currentDelivery.ongkir)}` : ''
+        ]
           .filter(Boolean)
           .join(' · ')
       : '';
@@ -524,7 +550,7 @@ export function openCheckoutModal({
     else centerHtml = renderNonCashCenter(selectedMode);
 
     const footerLabel = selectedMode === 'pending'
-      ? 'Simpan Pending &amp; Buat Invoice PNG'
+      ? (editingPendingOrder?.id ? 'Simpan Revisi &amp; Buat Invoice PNG' : 'Simpan Pending &amp; Buat Invoice PNG')
       : 'Bayar';
 
     overlay.innerHTML = `
@@ -672,26 +698,40 @@ export function openCheckoutModal({
 
     setBusy(true);
     try {
-      const order = await buatPendingDelivery({
-        items,
-        diskonNota: currentDiskon,
-        ongkir: Number(currentDelivery.ongkir || 0),
-        delivery: {
-          customerId: currentDelivery.customerId || null,
-          nama: currentDelivery.nama.trim(),
-          telepon: currentDelivery.telepon.trim(),
-          alamat: currentDelivery.alamat.trim(),
-          kurir: currentDelivery.kurir.trim() || 'Kurir Lokal',
-          resi: '',
-          catatan: currentDelivery.catatan.trim(),
-          statusKirim: 'menunggu_bayar'
-        },
-        kasir: shiftAktif?.kasir || ''
-      });
+      const deliveryPayload = {
+        customerId: currentDelivery.customerId || null,
+        nama: currentDelivery.nama.trim(),
+        telepon: currentDelivery.telepon.trim(),
+        alamat: currentDelivery.alamat.trim(),
+        kurir: currentDelivery.kurir.trim() || 'Kurir Lokal',
+        resi: currentDelivery.resi.trim(),
+        catatan: currentDelivery.catatan.trim(),
+        statusKirim: 'menunggu_bayar'
+      };
+      const order = editingPendingOrder?.id
+        ? await updatePendingDelivery(editingPendingOrder.id, {
+            items,
+            diskonNota: currentDiskon,
+            ongkir: Number(currentDelivery.ongkir || 0),
+            delivery: deliveryPayload,
+            kasir: shiftAktif?.kasir || ''
+          })
+        : await buatPendingDelivery({
+            items,
+            diskonNota: currentDiskon,
+            ongkir: Number(currentDelivery.ongkir || 0),
+            delivery: deliveryPayload,
+            kasir: shiftAktif?.kasir || ''
+          });
 
       if (typeof onPendingSaved === 'function') await onPendingSaved(order);
       closeModal();
-      showToast(`Delivery order ${order?.noOrder || ''} disimpan pending`, 'success');
+      showToast(
+        editingPendingOrder?.id
+          ? `Revisi order ${order?.noOrder || ''} disimpan`
+          : `Delivery order ${order?.noOrder || ''} disimpan pending`,
+        'success'
+      );
       await showInvoiceModal(order);
     } catch (err) {
       showError('Gagal simpan pending: ' + err.message);
@@ -719,7 +759,7 @@ export function openCheckoutModal({
       effectivePayments = [{ metode: payMetode, jumlah: totalNetto }];
     }
 
-    if (isDelivery) {
+    if (isDelivery || editingPendingOrder?.id) {
       const dv = validateDeliveryInput({
         nama: currentDelivery.nama,
         alamat: currentDelivery.alamat,
@@ -741,37 +781,63 @@ export function openCheckoutModal({
 
     setBusy(true);
     try {
-      let deliveryToSave = null;
-      if (isDelivery) {
-        const customer = await upsertPelanggan({
-          id: currentDelivery.customerId || undefined,
-          nama: currentDelivery.nama,
-          telepon: currentDelivery.telepon || '',
-          alamat: currentDelivery.alamat,
-          catatan: currentDelivery.catatan || ''
+      let savedSale;
+      if (editingPendingOrder?.id) {
+        await updatePendingDelivery(editingPendingOrder.id, {
+          items,
+          diskonNota: currentDiskon,
+          ongkir: Number(currentDelivery.ongkir || 0),
+          delivery: {
+            customerId: currentDelivery.customerId || null,
+            nama: currentDelivery.nama.trim(),
+            telepon: currentDelivery.telepon.trim(),
+            alamat: currentDelivery.alamat.trim(),
+            kurir: currentDelivery.kurir.trim() || 'Kurir Lokal',
+            resi: currentDelivery.resi.trim(),
+            catatan: currentDelivery.catatan.trim(),
+            statusKirim: 'menunggu_bayar'
+          },
+          kasir: shiftAktif?.kasir || ''
         });
-        deliveryToSave = {
-          customerId: customer.id,
-          nama: customer.nama,
-          telepon: customer.telepon,
-          alamat: customer.alamat,
-          kurir: currentDelivery.kurir.trim() || 'Kurir Lokal',
-          resi: '',
-          catatan: currentDelivery.catatan.trim(),
-          statusKirim: 'diproses'
-        };
-      }
+        const { sale } = await lunasiPendingDelivery(editingPendingOrder.id, {
+          shiftId: shiftAktif.id,
+          pembayaran: effectivePayments,
+          kasir: shiftAktif.kasir
+        });
+        savedSale = sale;
+      } else {
+        let deliveryToSave = null;
+        if (isDelivery) {
+          const customer = await upsertPelanggan({
+            id: currentDelivery.customerId || undefined,
+            nama: currentDelivery.nama,
+            telepon: currentDelivery.telepon || '',
+            alamat: currentDelivery.alamat,
+            catatan: currentDelivery.catatan || ''
+          });
+          deliveryToSave = {
+            customerId: customer.id,
+            nama: customer.nama,
+            telepon: customer.telepon,
+            alamat: customer.alamat,
+            kurir: currentDelivery.kurir.trim() || 'Kurir Lokal',
+            resi: currentDelivery.resi.trim(),
+            catatan: currentDelivery.catatan.trim(),
+            statusKirim: 'diproses'
+          };
+        }
 
-      const savedSale = await simpanPenjualan({
-        shiftId: shiftAktif.id,
-        items,
-        diskonNota: currentDiskon,
-        ongkir: isDelivery ? Number(currentDelivery.ongkir || 0) : 0,
-        tipeOrder: isDelivery ? 'delivery' : 'walkin',
-        delivery: deliveryToSave,
-        pembayaran: effectivePayments,
-        kasir: shiftAktif.kasir
-      });
+        savedSale = await simpanPenjualan({
+          shiftId: shiftAktif.id,
+          items,
+          diskonNota: currentDiskon,
+          ongkir: isDelivery ? Number(currentDelivery.ongkir || 0) : 0,
+          tipeOrder: isDelivery ? 'delivery' : 'walkin',
+          delivery: deliveryToSave,
+          pembayaran: effectivePayments,
+          kasir: shiftAktif.kasir
+        });
+      }
 
       completedSale = savedSale;
       if (typeof onComplete === 'function') {
@@ -1145,8 +1211,18 @@ export async function openTransactionDoneModal(sale, { onClose } = {}) {
       let tokoValue = { nama: 'Toko Saya', alamat: '', telp: '', rekening: '' };
       const tokoMeta = await getByKey('meta', 'toko');
       if (tokoMeta?.value) tokoValue = { ...tokoValue, ...tokoMeta.value };
+      let logoImage = null;
+      try {
+        const logoMeta = await getByKey('meta', 'tokoLogo');
+        const logoVal = logoMeta?.value;
+        if (typeof logoVal === 'string' && LOGO_DATA_URL_RE.test(logoVal)) {
+          logoImage = await preloadLogoImage(logoVal, 600);
+        }
+      } catch (logoErr) {
+        console.warn('Gagal memuat logo toko:', logoErr);
+      }
       const data = buildInvoiceData(sale, tokoValue);
-      completedCanvas = renderInvoiceCanvas(data);
+      completedCanvas = renderInvoiceCanvas(data, { logoImage });
       completedCanvas.style.cssText = 'max-width:100%; height:auto; display:block; margin:0 auto; border:1px solid var(--border); border-radius:8px; background:#fff;';
       const host = overlay.querySelector('[data-cm-invoice-host]');
       if (host) {
