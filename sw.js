@@ -1,5 +1,5 @@
 // Service Worker — cache offline
-const CACHE_NAME = 'pos-retail-v20260902-1';
+const CACHE_NAME = 'pos-retail-v20261223-2';
 
 // Detect base path (GitHub Pages = /repo-name/, localhost = /)
 const BASE = self.location.pathname.replace(/\/sw\.js$/, '/');
@@ -18,6 +18,8 @@ const ASSETS = [
   `${BASE}src/services/productService.js`,
   `${BASE}src/services/purchaseService.js`,
   `${BASE}src/services/saleService.js`,
+  `${BASE}src/services/customerService.js`,
+  `${BASE}src/services/deliveryOrderService.js`,
   `${BASE}src/services/shiftService.js`,
   `${BASE}src/services/cashflowService.js`,
   `${BASE}src/services/stockService.js`,
@@ -28,6 +30,7 @@ const ASSETS = [
   `${BASE}src/print/renderESCPOS.js`,
   `${BASE}src/print/drawer.js`,
   `${BASE}src/print/bluetooth.js`,
+  `${BASE}src/print/renderInvoiceImage.js`,
   `${BASE}src/ui/kasir.js`,
   `${BASE}src/ui/produk.js`,
   `${BASE}src/ui/barang-masuk.js`,
@@ -37,10 +40,13 @@ const ASSETS = [
   `${BASE}src/ui/laporan.js`,
   `${BASE}src/ui/pengaturan.js`,
   `${BASE}src/ui/riwayat-penjualan.js`,
+  `${BASE}src/ui/invoice-modal.js`,
+  `${BASE}src/ui/delivery-list.js`,
   `${BASE}src/ui/keyboardShortcuts.js`,
   `${BASE}src/ui/numeric-input.js`,
   `${BASE}src/core/checkout.js`,
-  `${BASE}src/core/importProduk.js`
+  `${BASE}src/core/importProduk.js`,
+  `${BASE}src/core/importPelanggan.js`
 ];
 
 // Install — cache semua file

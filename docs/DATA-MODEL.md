@@ -3,8 +3,8 @@
 IndexedDB, satu database `posretail`. Semua uang **integer rupiah**. Semua waktu
 epoch ms (kecuali disebut lain). `id` string dengan prefiks per store.
 
-Naikkan `DB_VERSION` di `src/data/db.js` setiap mengubah bentuk store, dan tulis
-migrasinya. Skema di bawah = kondisi v1.
+Naikkan `DB_VERSION` di `src/data/schema.js` setiap mengubah bentuk store, dan tulis
+migrasinya di `src/data/db.js`. Skema di bawah = kondisi **v2**.
 
 ---
 
@@ -14,10 +14,12 @@ migrasinya. Skema di bawah = kondisi v1.
 |---|---|---|---|
 | `products` | `id` | `barcode`, `nama`, `kategori` | Master produk + stok + HPP berjalan |
 | `purchases` | `id` | `tanggal`, `supplier` | Barang masuk (nota pembelian) |
-| `sales` | `id` | `noStruk`, `shiftId`, `tanggal`, `void` | Transaksi penjualan |
+| `sales` | `id` | `noStruk`, `shiftId`, `tanggal`, `void`, `tipeOrder` | Transaksi penjualan (walk-in & delivery lunas) |
 | `shifts` | `id` | `status`, `buka` | Shift kasir |
 | `cashflow` | `id` | `shiftId`, `tanggal`, `jenis`, `kategori` | Kas masuk/keluar non-penjualan |
 | `stockMoves` | `id` | `produkId`, `tanggal`, `tipe` | Log mutasi stok (audit) |
+| `customers` | `id` | `nama`, `telepon`, `diubah` | Master pelanggan delivery (auto-save & autocomplete) |
+| `deliveryOrders` | `id` | `statusBayar`, `statusKirim`, `tanggal`, `saleId`, `customerId` | Order delivery pending (belum bayar) & arsip pelunasan |
 | `meta` | `key` | — | Counter, identitas toko, pengaturan |
 
 ---
@@ -82,8 +84,23 @@ Menyimpan purchase memicu, per item: update `products.stok` & `products.hpp`
     }
   ],
   diskonNota: 0,                   // diskon di level nota
+  ongkir: 0,                       // ongkir pass-through (bukan laba/omzet barang)
+  tipeOrder: 'walkin',             // 'walkin' | 'delivery'
+  // jika tipeOrder === 'delivery', simpan snapshot penerima saat transaksi:
+  delivery: {
+    customerId: 'cus_...',
+    nama: 'Budi Santoso',
+    telepon: '081234567890',
+    alamat: 'Jl. Melati No. 10',
+    kurir: 'JNE',
+    resi: '',
+    catatan: '',
+    statusKirim: 'diproses',       // 'diproses' | 'dikirim' | 'selesai'
+    pendingOrderId: null,          // terisi jika berasal dari deliveryOrders
+    noOrder: null                  // mis. 'DO-2408-0001' jika berasal dari pending
+  },
   totalBruto: 7000,                // sum(subtotal item)
-  totalNetto: 7000,                // totalBruto - diskonNota
+  totalNetto: 7000,                // totalBruto - diskonNota + ongkir
   pembayaran: [                    // array — dukung bayar campur
     { metode:'tunai', jumlah: 10000 },
     // { metode:'qris', jumlah: 0 }
@@ -162,15 +179,78 @@ Opname: `tipe:'opname'`, `qty` = selisih koreksi (fisik - sistem), catat alasan.
 
 ---
 
+## customers  (v2)
+```js
+{
+  id: 'cus_...',
+  nama: 'Budi Santoso',
+  telepon: '081234567890',
+  alamat: 'Jl. Melati No. 10',
+  catatan: '',
+  dibuat: 1730000000000,
+  diubah: 1730000000000
+}
+```
+Auto-save saat membuat/menyimpan delivery order untuk mempercepat autocomplete.
+Data di `sales.delivery` & `deliveryOrders.delivery` tetap berupa **snapshot** —
+mengubah master pelanggan tidak mengubah riwayat transaksi.
+
+---
+
+## deliveryOrders  (v2 — pending belum bayar)
+```js
+{
+  id: 'dlv_...',
+  noOrder: 'DO-2408-0001',         // dari meta counterDelivery (INV-8)
+  tanggal: 1730000000000,
+  items: [                         // snapshot item sama seperti sales.items
+    {
+      produkId: 'prd_a',
+      nama: 'Indomie Goreng',
+      qty: 2,
+      hargaJualSnapshot: 3500,
+      hppSnapshot: 2800,
+      diskonItem: 0,
+      subtotal: 7000
+    }
+  ],
+  diskonNota: 0,
+  ongkir: 10000,
+  totalBruto: 7000,
+  totalNetto: 17000,               // totalBruto - diskonNota + ongkir
+  delivery: {
+    customerId: 'cus_...',
+    nama: 'Budi Santoso',
+    telepon: '081234567890',
+    alamat: 'Jl. Melati No. 10',
+    kurir: 'Kurir Toko',
+    resi: '',
+    catatan: ''
+  },
+  statusBayar: 'belum_bayar',      // 'belum_bayar' | 'lunas'
+  statusKirim: 'menunggu_bayar',   // 'menunggu_bayar' | 'diproses' | 'batal'
+  saleId: null,                    // terisi setelah dilunasi -> ref ke sales.id
+  dilunasiPada: null,              // opsional, diisi saat lunas
+  kasir: 'Toby',
+  batal: false,
+  batalAlasan: null
+}
+```
+Order pending **tidak memotong stok** dan **tidak masuk omzet/shift** sampai
+dilunasi lewat `lunasiPendingDelivery()`, yang memanggil `simpanPenjualan()`.
+
+---
+
 ## meta  (key-value)
 Store sederhana `{ key, value }`. Isi:
 
 **Counter**
-- `counterStruk` -> `{ periode:'2408', next: 129 }`  (INV-8)
-- `counterNota`  -> untuk pembelian, dst
+- `counterStruk`    -> `{ periode:'2408', next: 129 }`  (INV-8, `TRX-YYMM-NNNN`)
+- `counterNota`     -> untuk pembelian, dst
+- `counterDelivery` -> `{ periode:'2408', next: 1 }`    (INV-8, `DO-YYMM-NNNN`, v2)
 
-**Identitas toko** (untuk struk)
-- `toko` -> `{ nama, alamat, telp, logoDataURL? }`
+**Identitas toko** (untuk struk & invoice gambar PNG)
+- `toko` -> `{ nama, alamat, telp, rekening?, logoDataURL? }`
 
 **Pengaturan cetak & laci** (Bagian 7 CLAUDE.md)
 - `printerEnabled` -> bool

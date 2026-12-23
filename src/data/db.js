@@ -41,6 +41,7 @@ export function openDB() {
         const metaTx = event.target.transaction.objectStore('meta');
         metaTx.add({ key: 'counterStruk', value: { periode: '', next: 1 } });
         metaTx.add({ key: 'counterNota', value: { periode: '', next: 1 } });
+        metaTx.add({ key: 'counterDelivery', value: { periode: '', next: 1 } });
         metaTx.add({ key: 'toko', value: { nama: 'Toko Saya', alamat: '', telp: '' } });
         metaTx.add({ key: 'printerEnabled', value: false });
         metaTx.add({ key: 'printerWidth', value: '58' });
@@ -50,8 +51,44 @@ export function openDB() {
         metaTx.add({ key: 'backupTerakhir', value: 0 });
       }
 
-      // Migrasi v1→v2 (contoh placeholder untuk nanti):
-      // if (oldVersion < 2) { ... }
+      // Migrasi v1→v2: tambah store customers, deliveryOrders, index sales.tipeOrder, meta counterDelivery
+      if (oldVersion < 2) {
+        const upgradeTx = event.target.transaction;
+        const createStoreIfMissing = (name) => {
+          if (db.objectStoreNames.contains(name)) return;
+          const storeDef = STORES.find(s => s.name === name);
+          if (!storeDef) return;
+          const store = db.createObjectStore(storeDef.name, {
+            keyPath: storeDef.keyPath,
+            autoIncrement: storeDef.autoIncrement || false
+          });
+          if (storeDef.indexes) {
+            storeDef.indexes.forEach(idx => {
+              store.createIndex(idx.name, idx.keyPath, { unique: idx.unique || false });
+            });
+          }
+        };
+
+        createStoreIfMissing('customers');
+        createStoreIfMissing('deliveryOrders');
+
+        if (db.objectStoreNames.contains('sales')) {
+          const salesStore = upgradeTx.objectStore('sales');
+          if (!salesStore.indexNames.contains('tipeOrder')) {
+            salesStore.createIndex('tipeOrder', 'tipeOrder', { unique: false });
+          }
+        }
+
+        if (db.objectStoreNames.contains('meta')) {
+          const metaStore = upgradeTx.objectStore('meta');
+          const req = metaStore.get('counterDelivery');
+          req.onsuccess = () => {
+            if (!req.result) {
+              metaStore.put({ key: 'counterDelivery', value: { periode: '', next: 1 } });
+            }
+          };
+        }
+      }
     };
   });
 }

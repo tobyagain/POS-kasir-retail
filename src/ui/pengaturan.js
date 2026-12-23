@@ -3,6 +3,17 @@ import { getByKey, put } from '../data/db.js';
 import { pairBluetoothPrinter } from '../services/printService.js';
 import { exportDatabase, importDatabase } from '../services/reportService.js';
 import { autoArchiveOldData, restoreArchive } from '../services/archiveService.js';
+import { parseImportPelanggan } from '../core/importPelanggan.js';
+import { importPelangganBulk } from '../services/customerService.js';
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 export async function initPengaturanUI() {
   await renderPengaturan();
@@ -200,15 +211,19 @@ async function renderPengaturan() {
           <form id="form-toko" style="max-width:600px;">
             <div class="mb-1">
               <label>Nama Toko <span class="text-red">*</span></label>
-              <input type="text" name="nama" value="${toko.value?.nama || ''}" required style="width:100%;">
+              <input type="text" name="nama" value="${escapeHtml(toko?.value?.nama || '')}" required style="width:100%;">
             </div>
             <div class="mb-1">
               <label>Alamat</label>
-              <textarea name="alamat" rows="3" style="width:100%;">${toko.value?.alamat || ''}</textarea>
+              <textarea name="alamat" rows="3" style="width:100%;">${escapeHtml(toko?.value?.alamat || '')}</textarea>
             </div>
             <div class="mb-1">
               <label>Telp / WhatsApp</label>
-              <input type="text" name="telp" value="${toko.value?.telp || ''}" style="width:100%;">
+              <input type="text" name="telp" value="${escapeHtml(toko?.value?.telp || '')}" style="width:100%;">
+            </div>
+            <div class="mb-1">
+              <label>Info Rekening Transfer (untuk Invoice Delivery)</label>
+              <textarea name="rekening" rows="2" placeholder="Contoh: BCA 1234567890 a.n. Toko Saya" style="width:100%;">${escapeHtml(toko?.value?.rekening || '')}</textarea>
             </div>
             <button type="submit" class="primary" style="width:100%;">Simpan</button>
           </form>
@@ -284,6 +299,15 @@ async function renderPengaturan() {
               📤 Import Backup
             </button>
           </div>
+          <div style="margin-top:1rem; padding-top:1rem; border-top:1px dashed #d97706;">
+            <p style="color:#92400e; font-size:13px; margin-bottom:0.5rem; line-height:1.5;">
+              <strong>Import Pelanggan (JSON / CSV):</strong> Tambah/perbarui data pelanggan (misal ekspor Olsera) ke IndexedDB lokal tanpa menimpa transaksi.
+            </p>
+            <button type="button" id="btn-import-pelanggan" class="secondary" style="width:100%; background:#fff; color:#0284c7; border-color:#0284c7;">
+              👥 Import Pelanggan (CSV/JSON)
+            </button>
+            <div id="import-pelanggan-status" style="display:none; margin-top:8px; padding:8px 10px; border-radius:6px; font-size:12px; font-weight:600;"></div>
+          </div>
           <div style="margin-top:1rem; padding:12px; background:#fff; border-radius:6px; font-size:12px; color:#64748b;">
             💡 <strong>Tips:</strong> Export backup secara berkala (misal: setiap akhir bulan) untuk keamanan data.
           </div>
@@ -355,7 +379,8 @@ async function renderPengaturan() {
       value: {
         nama: form.nama.value.trim(),
         alamat: form.alamat.value.trim(),
-        telp: form.telp.value.trim()
+        telp: form.telp.value.trim(),
+        rekening: form.rekening.value.trim()
       }
     });
     alert('✅ Identitas toko disimpan');
@@ -371,6 +396,66 @@ async function renderPengaturan() {
     await put('meta', { key: 'printMethod', value: form.printMethod.value });
     alert('✅ Pengaturan printer disimpan');
   };
+
+  // Handler import pelanggan (CSV / JSON)
+  const btnImportPelanggan = document.getElementById('btn-import-pelanggan');
+  const statusImportPelanggan = document.getElementById('import-pelanggan-status');
+  if (btnImportPelanggan) {
+    btnImportPelanggan.addEventListener('click', () => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = '.json,.csv,.txt,application/json,text/csv';
+      input.onchange = async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        btnImportPelanggan.disabled = true;
+        try {
+          const text = await file.text();
+          const { valid, errors } = parseImportPelanggan(text, file.name);
+          if (valid.length === 0) {
+            const detail = errors[0]?.reason ? ` (${errors[0].reason})` : '';
+            const msg = `Tidak ada data pelanggan valid untuk diimport${detail}.`;
+            if (statusImportPelanggan) {
+              statusImportPelanggan.style.display = 'block';
+              statusImportPelanggan.style.background = '#fee2e2';
+              statusImportPelanggan.style.color = '#dc2626';
+              statusImportPelanggan.textContent = msg;
+            }
+            alert('❌ ' + msg);
+            return;
+          }
+          const res = await importPelangganBulk(valid);
+          const errInfo = errors.length > 0 ? `\n- ${errors.length} baris error dilewati` : '';
+          const summary =
+            `Import pelanggan selesai!\n` +
+            `- ${res.baru} baru\n` +
+            `- ${res.diperbarui} diperbarui\n` +
+            `- ${res.dilewati} dilewati${errInfo}`;
+          if (statusImportPelanggan) {
+            statusImportPelanggan.style.display = 'block';
+            statusImportPelanggan.style.background = '#d1fae5';
+            statusImportPelanggan.style.color = '#047857';
+            statusImportPelanggan.textContent =
+              `Import selesai: ${res.baru} baru, ${res.diperbarui} diperbarui, ${res.dilewati} dilewati` +
+              (errors.length > 0 ? `, ${errors.length} error` : '') + '.';
+          }
+          alert('✅ ' + summary);
+        } catch (err) {
+          const msg = 'Gagal import pelanggan: ' + err.message;
+          if (statusImportPelanggan) {
+            statusImportPelanggan.style.display = 'block';
+            statusImportPelanggan.style.background = '#fee2e2';
+            statusImportPelanggan.style.color = '#dc2626';
+            statusImportPelanggan.textContent = msg;
+          }
+          alert('❌ ' + msg);
+        } finally {
+          btnImportPelanggan.disabled = false;
+        }
+      };
+      input.click();
+    });
+  }
 
   // Handler form umum
   document.getElementById('form-umum').onsubmit = async (e) => {

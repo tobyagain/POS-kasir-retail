@@ -2,6 +2,7 @@
 import { openDB } from './data/db.js';
 import { initKasirUI } from './ui/kasir.js';
 import './ui/riwayat-penjualan.js'; // expose window.showRiwayatPenjualan
+import './ui/delivery-list.js'; // expose window.showDeliveryList
 import { initProdukUI } from './ui/produk.js';
 import { initBarangMasukUI } from './ui/barang-masuk.js';
 import { initStokUI } from './ui/stok.js';
@@ -20,6 +21,7 @@ function initDynamicActions() {
     const value = el.dataset.value;
     const value2 = el.dataset.value2;
     if (action === 'back-kasir') window.initKasirUI();
+    if (action === 'show-delivery') window.showDeliveryList();
     if (action === 'show-opname') window.showOpnameStok();
     if (action === 'show-form-barang-masuk') window.showFormBarangMasuk();
     if (action === 'tambah-item-bm') window.tambahItem();

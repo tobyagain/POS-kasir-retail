@@ -1,6 +1,14 @@
 // reportService — orkestrasi laporan (ambil data, panggil core)
 import { openDB } from '../data/db.js';
-import { labaKotor, labaBersih, produkTerlaris, omzetPerMetode } from '../core/reports.js';
+import {
+  labaKotor,
+  labaBersih,
+  produkTerlaris,
+  omzetPerMetode,
+  omzetBarang,
+  totalOngkir,
+  ringkasanDelivery
+} from '../core/reports.js';
 
 // Laporan omzet & profit (rentang tanggal)
 export async function laporanOmzetProfit(dariTanggal, sampaiTanggal) {
@@ -17,13 +25,19 @@ export async function laporanOmzetProfit(dariTanggal, sampaiTanggal) {
   // Omzet per metode, dialokasi ke total netto agar kembalian tidak ikut omzet.
   const perMetode = omzetPerMetode(sales);
 
-  const totalOmzet = sales.reduce((sum, s) => sum + Number(s.totalNetto || 0), 0);
+  const omzetBarangVal = omzetBarang(sales);
+  const totalOngkirVal = totalOngkir(sales);
+  const totalPenerimaan = omzetBarangVal + totalOngkirVal;
 
   return {
     periode: { dari: dariTanggal, sampai: sampaiTanggal },
     totalTransaksi: sales.length,
-    totalOmzet,
-    omzet: totalOmzet,
+    totalOmzet: omzetBarangVal,
+    omzet: omzetBarangVal,
+    omzetBarang: omzetBarangVal,
+    totalOngkir: totalOngkirVal,
+    totalPenerimaan,
+    delivery: ringkasanDelivery(sales),
     biayaOperasional: cashflows
       .filter(c => c.jenis === 'keluar' && c.kategori === 'operasional')
       .reduce((sum, c) => sum + c.nominal, 0),
@@ -79,8 +93,8 @@ async function queryCashflow(db, dari, sampai) {
 // Export database (semua data) — untuk backup
 export async function exportDatabase() {
   const db = await openDB();
-  const stores = ['products', 'purchases', 'sales', 'shifts', 'cashflow', 'stockMoves', 'meta'];
-  
+  const stores = ['products', 'purchases', 'sales', 'shifts', 'cashflow', 'stockMoves', 'customers', 'deliveryOrders', 'meta'];
+
   const data = {};
   for (const storeName of stores) {
     const tx = db.transaction(storeName, 'readonly');
@@ -92,7 +106,7 @@ export async function exportDatabase() {
   }
 
   return {
-    version: 1,
+    version: 2,
     exported: Date.now(),
     data
   };
@@ -100,12 +114,16 @@ export async function exportDatabase() {
 
 // Import database (restore backup) — WARNING: overwrite semua data
 export async function importDatabase(backup) {
-  if (backup.version !== 1) throw new Error('Versi backup tidak didukung');
+  if (!backup || (backup.version !== 1 && backup.version !== 2)) {
+    throw new Error('Versi backup tidak didukung');
+  }
 
   const db = await openDB();
-  const stores = Object.keys(backup.data);
+  const stores = Object.keys(backup.data || {});
 
   for (const storeName of stores) {
+    if (!db.objectStoreNames.contains(storeName)) continue;
+    const records = Array.isArray(backup.data[storeName]) ? backup.data[storeName] : [];
     const tx = db.transaction(storeName, 'readwrite');
     const store = tx.objectStore(storeName);
 
@@ -117,7 +135,7 @@ export async function importDatabase(backup) {
     });
 
     // Insert data
-    for (const record of backup.data[storeName]) {
+    for (const record of records) {
       await new Promise((resolve, reject) => {
         const req = store.put(record);
         req.onsuccess = () => resolve();

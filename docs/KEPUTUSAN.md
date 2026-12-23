@@ -23,6 +23,10 @@ tanggal — keputusan — alasan. Ini yang menjaga konsistensi lintas sesi.
 - **Lebar struk default 58mm** (32 kolom karakter). Paling umum di UMKM. User bisa toggle ke 80mm di Pengaturan. (2026-08-05)
 - **Diskon nota didistribusi proporsional** ke item berdasarkan subtotal. Alokasi per item = `diskonNota * (item.subtotal / totalBruto)`. Memungkinkan laporan laba per produk yang akurat. (2026-08-05)
 - **Kategori cashflow `beli_stok` tidak dipakai.** Semua pembelian stok lewat `purchases` (barang masuk) yang update HPP. Cashflow keluar hanya untuk operasional/prive. Mencegah dobel hitung di laba bersih. (2026-08-05)
+- **Ongkir diperlakukan sebagai pass-through (bukan omzet barang maupun laba).** `totalNetto` tetap mencakup ongkir agar total tagihan & kas/transfer sesuai uang diterima, tetapi `omzetBarang()` dan `labaKotor()` mengecualikan `ongkir`. Laporan memisahkan `omzetBarang`, `totalOngkir`, dan `totalPenerimaan`. (2026-12-23)
+- **Pending delivery order tidak memotong stok sampai lunas.** Order `belum_bayar` disimpan di store terpisah `deliveryOrders` (nomor `DO-YYMM-NNNN`). Stok, mutasi `stockMoves`, shift, dan laporan penjualan baru tercatat saat `lunasiPendingDelivery()` memanggil `simpanPenjualan()`. Menghindari stok/laporan kotor akibat order batal atau ghosting. (2026-12-23)
+- **Auto-save pelanggan + snapshot transaksi.** Input pelanggan delivery otomatis disimpan/diperbarui di store `customers` (cocok by telepon digit / nama lowercase) untuk mempercepat autocomplete, sementara `sales.delivery` dan `deliveryOrders.delivery` selalu menyimpan snapshot agar perubahan data pelanggan tidak mengubah riwayat transaksi lama. (2026-12-23)
+- **Invoice gambar PNG dirender 100% vanilla HTML5 `<canvas>`.** Tanpa dependency runtime, lebar logis 540px pada scale 2x (1080px) agar tajam dikirim lewat WhatsApp. Mendukung badge `LUNAS` / `BELUM BAYAR` dan info rekening transfer dari `meta.toko.rekening`. (2026-12-23)
 
 ---
 

@@ -15,6 +15,17 @@ export function buildReceipt(sale, toko) {
   lines.push({ type: 'text', content: `No: ${sale.noStruk}` });
   lines.push({ type: 'text', content: `Tanggal: ${formatTanggal(sale.tanggal)}` });
   lines.push({ type: 'text', content: `Kasir: ${sale.kasir}` });
+  const isDelivery = sale.tipeOrder === 'delivery' || Boolean(sale.delivery);
+  if (isDelivery) {
+    const d = sale.delivery || {};
+    lines.push({ type: 'text', content: 'Tipe: DELIVERY' });
+    if (d.kurir) lines.push({ type: 'text', content: `Kurir: ${d.kurir}` });
+    if (d.nama) lines.push({ type: 'text', content: `Pelanggan: ${d.nama}` });
+    if (d.telepon) lines.push({ type: 'text', content: `HP: ${d.telepon}` });
+    if (d.alamat) lines.push({ type: 'text', content: `Alamat: ${d.alamat}` });
+    if (d.resi) lines.push({ type: 'text', content: `Resi: ${d.resi}` });
+    if (d.catatan) lines.push({ type: 'text', content: `Catatan: ${d.catatan}` });
+  }
   lines.push({ type: 'separator' });
 
   // Items
@@ -50,6 +61,15 @@ export function buildReceipt(sale, toko) {
       type: 'row',
       left: 'Diskon Nota',
       right: `-${formatRupiah(sale.diskonNota)}`,
+      bold: false
+    });
+  }
+
+  if (Number(sale.ongkir || 0) > 0) {
+    lines.push({
+      type: 'row',
+      left: 'Ongkir',
+      right: formatRupiah(sale.ongkir),
       bold: false
     });
   }

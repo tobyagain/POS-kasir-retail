@@ -1,4 +1,5 @@
 import { getByKey, transaction, generateId, formatNomorDokumen, getPeriode } from '../data/db.js';
+import { validateDeliveryInput } from '../core/checkout.js';
 
 function money(value, name) {
   const n = Number(value);
@@ -20,14 +21,44 @@ function itemsValid(items) {
   });
 }
 
-export async function simpanPenjualan({ shiftId, items, diskonNota = 0, pembayaran, kasir }) {
+export async function simpanPenjualan({
+  shiftId,
+  items,
+  diskonNota = 0,
+  ongkir = 0,
+  tipeOrder = 'walkin',
+  delivery = null,
+  pembayaran,
+  kasir
+}) {
   if (!shiftId) throw new Error('shiftId wajib (INV-5)');
   items = itemsValid(items);
   diskonNota = money(diskonNota, 'diskon nota');
+  ongkir = money(ongkir, 'ongkir');
+  if (tipeOrder !== 'walkin' && tipeOrder !== 'delivery') {
+    throw new Error('tipeOrder tidak valid');
+  }
+  let deliverySnapshot = null;
+  if (tipeOrder === 'delivery') {
+    const valid = validateDeliveryInput({ ...(delivery || {}), ongkir });
+    if (!valid.ok) throw new Error(valid.message);
+    deliverySnapshot = {
+      customerId: delivery.customerId || null,
+      nama: delivery.nama.trim(),
+      telepon: (delivery.telepon || '').trim(),
+      alamat: delivery.alamat.trim(),
+      kurir: (delivery.kurir || '').trim(),
+      resi: (delivery.resi || '').trim(),
+      catatan: (delivery.catatan || '').trim(),
+      statusKirim: delivery.statusKirim || 'diproses',
+      pendingOrderId: delivery.pendingOrderId || null,
+      noOrder: delivery.noOrder || null
+    };
+  }
   pembayaran = Array.isArray(pembayaran) ? pembayaran.map(p => ({ ...p, jumlah: money(p.jumlah, 'jumlah pembayaran') })) : [];
   const totalBruto = items.reduce((sum, item) => sum + item.subtotal, 0);
   if (diskonNota > totalBruto) throw new Error('diskon nota melebihi subtotal');
-  const totalNetto = totalBruto - diskonNota;
+  const totalNetto = totalBruto - diskonNota + ongkir;
   const dibayar = pembayaran.reduce((sum, p) => sum + p.jumlah, 0);
   if (dibayar < totalNetto) throw new Error('Pembayaran kurang');
 
@@ -45,9 +76,12 @@ export async function simpanPenjualan({ shiftId, items, diskonNota = 0, pembayar
         const seq = counter.periode === periode ? counter.next : 1;
         const noStruk = formatNomorDokumen('TRX', periode, seq);
         stores.meta.put({ key: 'counterStruk', value: { periode, next: seq + 1 } });
-        savedSale = { id: generateId('sal'), noStruk, shiftId, tanggal: now, items, diskonNota,
+        savedSale = {
+          id: generateId('sal'), noStruk, shiftId, tanggal: now, items, diskonNota,
+          ongkir, tipeOrder, ...(deliverySnapshot ? { delivery: deliverySnapshot } : {}),
           totalBruto, totalNetto, pembayaran, dibayar, kembalian: dibayar - totalNetto,
-          void: false, voidAlasan: null, kasir };
+          void: false, voidAlasan: null, kasir
+        };
         stores.sales.put(savedSale);
         processStock(stores, tx, items, savedSale, now, false);
       };
@@ -56,6 +90,38 @@ export async function simpanPenjualan({ shiftId, items, diskonNota = 0, pembayar
     shiftReq.onerror = () => tx.abort();
   });
   return savedSale;
+}
+
+export async function updateStatusDelivery(saleId, { statusKirim, resi } = {}) {
+  const validStatus = ['diproses', 'dikirim', 'selesai'];
+  if (statusKirim !== undefined && statusKirim !== null && !validStatus.includes(statusKirim)) {
+    throw new Error('Status kirim tidak valid');
+  }
+  const sale = await getPenjualan(saleId);
+  if (!sale) throw new Error('Penjualan tidak ditemukan');
+  if (sale.tipeOrder !== 'delivery' && !sale.delivery) {
+    throw new Error('Bukan transaksi delivery');
+  }
+
+  await transaction(['sales'], 'readwrite', (stores, tx) => {
+    const req = stores.sales.get(saleId);
+    req.onsuccess = () => {
+      const current = req.result;
+      if (!current) { tx.abort(); return; }
+      const delivery = { ...(current.delivery || {}) };
+      if (statusKirim !== undefined && statusKirim !== null) {
+        delivery.statusKirim = statusKirim;
+      }
+      if (resi !== undefined) {
+        delivery.resi = String(resi || '').trim();
+      }
+      current.delivery = delivery;
+      stores.sales.put(current);
+    };
+    req.onerror = () => tx.abort();
+  });
+
+  return getPenjualan(saleId);
 }
 
 function processStock(stores, tx, items, sale, now, restore) {

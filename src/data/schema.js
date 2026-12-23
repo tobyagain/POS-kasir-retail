@@ -1,8 +1,8 @@
-// Schema IndexedDB v1 — satu sumber kebenaran untuk store + index
+// Schema IndexedDB v2 — satu sumber kebenaran untuk store + index
 // Lihat docs/DATA-MODEL.md untuk struktur lengkap
 
 export const DB_NAME = 'posretail';
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 
 // Definisi store: { name, keyPath, autoIncrement?, indexes: [{name, keyPath, unique?}] }
 export const STORES = [
@@ -30,7 +30,8 @@ export const STORES = [
       { name: 'noStruk', keyPath: 'noStruk', unique: true },
       { name: 'shiftId', keyPath: 'shiftId', unique: false },
       { name: 'tanggal', keyPath: 'tanggal', unique: false },
-      { name: 'void', keyPath: 'void', unique: false }
+      { name: 'void', keyPath: 'void', unique: false },
+      { name: 'tipeOrder', keyPath: 'tipeOrder', unique: false }
     ]
   },
   {
@@ -58,6 +59,26 @@ export const STORES = [
       { name: 'produkId', keyPath: 'produkId', unique: false },
       { name: 'tanggal', keyPath: 'tanggal', unique: false },
       { name: 'tipe', keyPath: 'tipe', unique: false }
+    ]
+  },
+  {
+    name: 'customers',
+    keyPath: 'id',
+    indexes: [
+      { name: 'nama', keyPath: 'nama', unique: false },
+      { name: 'telepon', keyPath: 'telepon', unique: false },
+      { name: 'diubah', keyPath: 'diubah', unique: false }
+    ]
+  },
+  {
+    name: 'deliveryOrders',
+    keyPath: 'id',
+    indexes: [
+      { name: 'statusBayar', keyPath: 'statusBayar', unique: false },
+      { name: 'statusKirim', keyPath: 'statusKirim', unique: false },
+      { name: 'tanggal', keyPath: 'tanggal', unique: false },
+      { name: 'saleId', keyPath: 'saleId', unique: false },
+      { name: 'customerId', keyPath: 'customerId', unique: false }
     ]
   },
   {

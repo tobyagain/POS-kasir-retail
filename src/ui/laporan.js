@@ -78,13 +78,18 @@ async function loadLaporanOmzet(dari, sampai) {
 
   try {
     const laporan = await laporanOmzetProfit(dari, sampai);
+    const omzetBarang = laporan.omzetBarang ?? laporan.omzet ?? 0;
+    const totalOngkir = Number(laporan.totalOngkir || 0);
+    const totalPenerimaan = laporan.totalPenerimaan ?? (omzetBarang + totalOngkir);
+    const deliveryInfo = laporan.delivery || null;
 
     hasil.innerHTML = `
       <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:1rem; margin-top:1rem;">
         <div style="background:#dbeafe; border:2px solid #0284c7; border-radius:8px; padding:1rem;">
           <div style="font-size:12px; color:#1e40af; margin-bottom:4px;">OMZET</div>
-          <div style="font-size:24px; font-weight:700; color:#1e3a8a;">${formatRupiah(laporan.omzet)}</div>
+          <div style="font-size:24px; font-weight:700; color:#1e3a8a;">${formatRupiah(omzetBarang)}</div>
           <div style="font-size:11px; color:#0284c7; margin-top:4px;">${laporan.totalTransaksi} transaksi</div>
+          ${totalOngkir > 0 ? `<div style="font-size:11px; color:#1e40af; margin-top:4px;">+ Ongkir ${formatRupiah(totalOngkir)} &bull; Total diterima ${formatRupiah(totalPenerimaan)}</div>` : ''}
         </div>
 
         <div style="background:#d1fae5; border:2px solid #10b981; border-radius:8px; padding:1rem;">
@@ -105,8 +110,15 @@ async function loadLaporanOmzet(dari, sampai) {
         </div>
       </div>
 
+      ${deliveryInfo?.jumlahDelivery > 0 ? `
+        <div style="margin-top:0.75rem; padding:0.75rem 1rem; background:#f0fdfa; border:1px solid #99f6e4; border-radius:8px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; font-size:13px; color:#115e59;">
+          <span><strong>Ringkasan Delivery:</strong> ${deliveryInfo.jumlahDelivery} order delivery</span>
+          <span>Omzet barang: <strong>${formatRupiah(deliveryInfo.omzetBarangDelivery)}</strong> &bull; Total ongkir: <strong>${formatRupiah(deliveryInfo.totalOngkirDelivery)}</strong></span>
+        </div>
+      ` : ''}
+
       <div style="margin-top:1rem; padding:1rem; background:#f8fafc; border-radius:8px;">
-        <div style="font-size:12px; color:#64748b; margin-bottom:8px;">OMZET PER METODE BAYAR</div>
+        <div style="font-size:12px; color:#64748b; margin-bottom:8px;">PENERIMAAN PER METODE BAYAR</div>
         ${Object.entries(laporan.perMetode).map(([metode, total]) => `
           <div style="display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid #e2e8f0;">
             <span style="text-transform:capitalize;">${metode}</span>

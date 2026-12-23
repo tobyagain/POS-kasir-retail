@@ -1,7 +1,17 @@
 // UI Riwayat Penjualan (di tab Kasir, sub-view)
-import { listPenjualan, voidPenjualan } from '../services/saleService.js';
+import { listPenjualan, getPenjualan, voidPenjualan } from '../services/saleService.js';
 import { getShiftTerbuka } from '../services/shiftService.js';
 import { cetakStruk } from '../services/printService.js';
+import { showInvoiceModal } from './invoice-modal.js';
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 export async function showRiwayatPenjualan() {
   const shiftAktif = await getShiftTerbuka();
@@ -15,7 +25,7 @@ export async function showRiwayatPenjualan() {
 
   const container = document.querySelector('[data-panel="kasir"]');
   container.innerHTML = `
-    <div style="height:calc(100vh - 120px); display:flex; flex-direction:column; overflow:hidden;">
+    <div id="riwayat-penjualan-root" style="height:calc(100vh - 120px); display:flex; flex-direction:column; overflow:hidden;">
       <div class="flex gap-2 mb-2" style="align-items:center;">
         <button class="secondary" data-action-global="back-kasir">← Kembali ke Kasir</button>
         <h2 style="margin:0;">Riwayat Penjualan (Shift Aktif)</h2>
@@ -36,25 +46,58 @@ export async function showRiwayatPenjualan() {
           </thead>
           <tbody>
             ${sales.length === 0 ? '<tr><td colspan="7" class="text-gray" style="text-align:center;">Belum ada transaksi</td></tr>' : ''}
-            ${sales.map(s => `
+            ${sales.map(s => {
+              const isDelivery = s.tipeOrder === 'delivery' || Boolean(s.delivery);
+              const namaPenerima = s.delivery?.nama ? escapeHtml(s.delivery.nama) : '';
+              const ongkir = Number(s.ongkir || 0);
+              return `
               <tr ${s.void ? 'style="opacity:0.5; text-decoration:line-through;"' : ''}>
-                <td>${s.noStruk}</td>
-                <td>${formatWaktu(s.tanggal)}</td>
-                <td>${s.items.length} item</td>
-                <td class="text-right">${formatRupiah(s.totalNetto)}</td>
-                <td>${s.pembayaran.map(p => p.metode).join(', ')}</td>
-                <td>${s.void ? '<span class="text-red">VOID</span>' : '<span class="text-green">OK</span>'}</td>
                 <td>
-                  <button class="secondary" data-action-global="reprint" data-value="${s.id}">Cetak</button>
-                  ${!s.void ? `<button class="secondary" data-action-global="void-transaksi" data-value="${s.id}" data-value2="${s.noStruk}">Void</button>` : ''}
+                  <div>${escapeHtml(s.noStruk)}</div>
+                  ${isDelivery ? `
+                    <div style="margin-top:3px; display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:11px;">
+                      <span class="badge badge-info" style="font-size:10px; padding:2px 7px;">Delivery</span>
+                      ${namaPenerima ? `<span style="color:var(--text-soft);">${namaPenerima}</span>` : ''}
+                    </div>
+                  ` : ''}
+                </td>
+                <td>${formatWaktu(s.tanggal)}</td>
+                <td>
+                  <div>${s.items.length} item</div>
+                  ${isDelivery && ongkir > 0 ? `<div style="font-size:11px; color:var(--text-mute);">Ongkir ${formatRupiah(ongkir)}</div>` : ''}
+                </td>
+                <td class="text-right">${formatRupiah(s.totalNetto)}</td>
+                <td>${escapeHtml(s.pembayaran.map(p => p.metode).join(', '))}</td>
+                <td>${s.void ? '<span class="text-red">VOID</span>' : '<span class="text-green">OK</span>'}</td>
+                <td style="white-space:nowrap;">
+                  ${isDelivery ? `<button class="secondary" data-riwayat-invoice="${escapeHtml(s.id)}">Invoice</button>` : ''}
+                  <button class="secondary" data-action-global="reprint" data-value="${escapeHtml(s.id)}">Cetak</button>
+                  ${!s.void ? `<button class="secondary" data-action-global="void-transaksi" data-value="${escapeHtml(s.id)}" data-value2="${escapeHtml(s.noStruk)}">Void</button>` : ''}
                 </td>
               </tr>
-            `).join('')}
+              `;
+            }).join('')}
           </tbody>
         </table>
       </div>
     </div>
   `;
+
+  const root = container.querySelector('#riwayat-penjualan-root');
+  root.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-riwayat-invoice]');
+    if (!btn) return;
+    try {
+      const sale = await getPenjualan(btn.dataset.riwayatInvoice);
+      if (!sale) {
+        alert('Transaksi tidak ditemukan');
+        return;
+      }
+      await showInvoiceModal(sale, { onCetakStruk: () => cetakStruk(sale) });
+    } catch (err) {
+      alert('Gagal membuka invoice: ' + err.message);
+    }
+  });
 }
 
 window.reprintStruk = async (saleId) => {

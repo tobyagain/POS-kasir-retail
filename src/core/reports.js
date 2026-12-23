@@ -90,3 +90,46 @@ export function produkTerlaris(sales, limit = 10) {
     .sort((a, b) => b.totalQty - a.totalQty)
     .slice(0, limit);
 }
+
+/** Total ongkir (pass-through) dari transaksi non-void. */
+export function totalOngkir(sales) {
+  let total = 0;
+  for (const s of sales) {
+    if (s.void) continue;
+    total += Number(s.ongkir || 0);
+  }
+  return total;
+}
+
+/** Omzet barang murni (tidak mengikutsertakan ongkir pass-through), exclude void. */
+export function omzetBarang(sales) {
+  let total = 0;
+  for (const s of sales) {
+    if (s.void) continue;
+    const barang = s.totalNetto !== undefined && s.totalNetto !== null
+      ? Number(s.totalNetto) - Number(s.ongkir || 0)
+      : Number(s.totalBruto || 0) - Number(s.diskonNota || 0);
+    total += Math.max(0, barang);
+  }
+  return total;
+}
+
+/** Ringkasan transaksi delivery (exclude void). */
+export function ringkasanDelivery(sales) {
+  let jumlahDelivery = 0;
+  let omzetBarangDelivery = 0;
+  let totalOngkirDelivery = 0;
+  for (const s of sales) {
+    if (s.void) continue;
+    if (s.tipeOrder === 'delivery' || Boolean(s.delivery)) {
+      jumlahDelivery += 1;
+      const ongkir = Number(s.ongkir || 0);
+      const barang = s.totalNetto !== undefined && s.totalNetto !== null
+        ? Number(s.totalNetto) - ongkir
+        : Number(s.totalBruto || 0) - Number(s.diskonNota || 0);
+      omzetBarangDelivery += Math.max(0, barang);
+      totalOngkirDelivery += ongkir;
+    }
+  }
+  return { jumlahDelivery, omzetBarangDelivery, totalOngkirDelivery };
+}
