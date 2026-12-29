@@ -72,7 +72,7 @@ async function renderKas(shift) {
           </div>
           <div class="kpi-card kpi-card--ok">
             <div class="kpi-label">Kas Masuk Laci</div>
-            <div class="kpi-value" style="color:#065f46;">${formatRupiah(kasMasuk)}</div>
+            <div class="kpi-value" style="color:var(--ok-text);">${formatRupiah(kasMasuk)}</div>
             <div class="kpi-sub">Total aktivitas ${formatRupiah(masuk)}</div>
           </div>
           <div class="kpi-card kpi-card--danger">

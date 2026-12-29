@@ -319,6 +319,13 @@ th.text-right {
   font-variant-numeric: tabular-nums;
 }
 
+.page-title,
+.kpi-value,
+.cm-v2-kpi-val,
+.olsera-price-num {
+  letter-spacing: -0.015em;
+}
+
 #app {
   background: var(--canvas);
   width: 100%;
@@ -517,6 +524,12 @@ th.text-right {
 .sidebar .tab-btn:hover,
 .rail-util-btn:hover {
   background: var(--accent-soft);
+  color: var(--rail-text);
+}
+
+[data-theme="nordic-ocean"] .sidebar .tab-btn:hover,
+[data-theme="nordic-ocean"] .rail-util-btn:hover {
+  background: rgba(148, 163, 184, 0.16);
   color: var(--rail-text);
 }
 
@@ -3668,30 +3681,46 @@ kbd.kbd-key {
   width: 36px;
   height: 36px;
   border-radius: 999px;
-  background: var(--accent);
-  color: var(--accent-fg);
+  background: var(--surface-3);
+  color: var(--text-soft);
+  border: 1px solid var(--border);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.14);
-  transition: background 0.12s, box-shadow 0.12s;
+  box-shadow: none;
+  transition: background 0.12s, color 0.12s, border-color 0.12s, box-shadow 0.12s;
 }
 
 .kasir-circle-action:hover .kasir-circle-icon {
-  background: var(--accent-hover);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border-color: var(--accent-border);
 }
 
 .kasir-circle-action.is-highlighted .kasir-circle-icon {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-ring);
 }
 
+.kasir-circle-action.is-highlighted .kasir-circle-label {
+  color: var(--accent-text);
+  font-weight: 700;
+}
+
 .kasir-circle-icon--danger {
-  background: var(--danger);
-  color: var(--accent-fg);
+  background: var(--danger-soft);
+  color: var(--danger-text);
+  border: 1px solid var(--danger-border);
+  box-shadow: none;
 }
 
 .kasir-circle-action--danger:hover .kasir-circle-icon--danger {
-  filter: brightness(0.92);
+  background: var(--danger);
+  color: #ffffff;
+  border-color: var(--danger);
+  filter: none;
 }
 
 .kasir-circle-badge {

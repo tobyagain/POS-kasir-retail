@@ -1991,24 +1991,29 @@ async function refreshDeliveryBadge() {
 
   const badge = document.getElementById('badge-pending-delivery');
   if (!badge) return;
+  const actionBtn = badge.closest('.kasir-circle-action');
   try {
     const pendingCount = await countPendingDelivery();
     const totalCount = pendingCount + heldCount;
     if (totalCount > 0) {
       badge.textContent = String(totalCount);
       badge.style.display = 'inline-flex';
+      actionBtn?.classList.add('is-highlighted');
     } else {
       badge.textContent = '0';
       badge.style.display = 'none';
+      actionBtn?.classList.remove('is-highlighted');
     }
   } catch (err) {
     console.warn('Gagal memuat counter delivery:', err);
     if (heldCount > 0) {
       badge.textContent = String(heldCount);
       badge.style.display = 'inline-flex';
+      actionBtn?.classList.add('is-highlighted');
     } else {
       badge.textContent = '0';
       badge.style.display = 'none';
+      actionBtn?.classList.remove('is-highlighted');
     }
   }
 }

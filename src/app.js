@@ -19,20 +19,62 @@ import { isDesktopApp, checkDesktopUpdate, installDesktopUpdate } from './servic
 import { showToast } from './ui/utils.js';
 
 let pendingDesktopUpdate = null;
+let pendingPwaReload = false;
+let desktopUpdateCheckBusy = false;
 
 function showDesktopUpdatePill(info) {
   pendingDesktopUpdate = info || null;
+  if (info?.version) pendingPwaReload = false;
   const btn = document.getElementById('btn-desktop-update');
   if (!btn) return;
   if (info?.version) {
     btn.style.display = 'inline-flex';
     btn.disabled = false;
     btn.textContent = `Update v${info.version}`;
-  } else {
+    btn.title = 'Klik untuk update dan restart aplikasi desktop';
+  } else if (!pendingPwaReload) {
     btn.style.display = 'none';
   }
 }
 window.setDesktopUpdateAvailable = showDesktopUpdatePill;
+
+function showPwaUpdatePill() {
+  if (pendingDesktopUpdate?.version) return;
+  pendingPwaReload = true;
+  const btn = document.getElementById('btn-desktop-update');
+  if (!btn) return;
+  btn.style.display = 'inline-flex';
+  btn.disabled = false;
+  btn.textContent = 'Update Siap (Muat Ulang)';
+  btn.title = 'Versi web/PWA terbaru sudah terunduh — klik untuk memuat ulang';
+}
+
+function syncNetworkStatusPill() {
+  const pill = document.getElementById('topbar-network-pill');
+  if (!pill) return;
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  pill.style.display = isOffline ? 'inline-flex' : 'none';
+}
+
+async function runDesktopUpdateCheck({ notify = false } = {}) {
+  if (!isDesktopApp()) return;
+  if (desktopUpdateCheckBusy || pendingDesktopUpdate?.version) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  desktopUpdateCheckBusy = true;
+  try {
+    const info = await checkDesktopUpdate();
+    if (info?.version) {
+      showDesktopUpdatePill(info);
+      if (notify) {
+        showToast(`Update aplikasi v${info.version} tersedia — klik tombol Update di pojok kanan atas`, 'info');
+      }
+    }
+  } catch {
+    // Senyap bila offline atau endpoint belum terjangkau
+  } finally {
+    desktopUpdateCheckBusy = false;
+  }
+}
 
 const TAB_TITLES = {
   kasir: 'Kasir',
@@ -104,7 +146,12 @@ function initDynamicActions() {
       }
     }
     if (action === 'install-desktop-update') {
-      if (!pendingDesktopUpdate?.version || el.disabled) return;
+      if (el.disabled) return;
+      if (pendingPwaReload && !pendingDesktopUpdate?.version) {
+        window.location.reload();
+        return;
+      }
+      if (!pendingDesktopUpdate?.version) return;
       const ok = confirm(
         `Update POS Retail UMKM ke v${pendingDesktopUpdate.version}?\n\n` +
         'Aplikasi akan mengunduh pembaruan (~2 MB) dan restart otomatis. Data transaksi & pelanggan tetap aman.'
@@ -318,20 +365,25 @@ window.refreshTopbar = refreshTopbar;
     registerShortcut('ctrl+k', () => { focusElement('#input-search-produk'); }, { tab: 'kasir', allowInInput: true });
 
     await refreshTopbar();
+    syncNetworkStatusPill();
+    window.addEventListener('online', () => {
+      syncNetworkStatusPill();
+      runDesktopUpdateCheck({ notify: true });
+    });
+    window.addEventListener('offline', syncNetworkStatusPill);
     initKasirUI();
 
     if (isDesktopApp()) {
-      setTimeout(async () => {
-        try {
-          const info = await checkDesktopUpdate();
-          if (info?.version) {
-            showDesktopUpdatePill(info);
-            showToast(`Update aplikasi v${info.version} tersedia — klik tombol Update di pojok kanan atas`, 'info');
-          }
-        } catch {
-          // Senyap bila offline atau endpoint belum ada rilis bertanda tangan
+      setTimeout(() => runDesktopUpdateCheck({ notify: true }), 3000);
+      setInterval(() => runDesktopUpdateCheck({ notify: false }), 60 * 60 * 1000);
+    } else if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (hadController) {
+          showPwaUpdatePill();
+          showToast('Versi baru siap — klik "Update Siap (Muat Ulang)" di pojok kanan atas', 'info');
         }
-      }, 3000);
+      });
     }
   } catch (err) {
     console.error('Gagal init app:', err);

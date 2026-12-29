@@ -1,4 +1,4 @@
-// Regression test suite untuk seluruh temuan cross-audit pasca-implementasi (RC v1.2.1)
+// Regression test suite untuk seluruh temuan cross-audit pasca-implementasi (RC v1.2.2)
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -20,7 +20,7 @@ import { invalidateCustomerCache } from '../src/services/customerService.js';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-describe('Release Candidate v1.2.1 — Audit Regression Tests (Static Integrity)', () => {
+describe('Release Candidate v1.2.2 — Audit Regression Tests (Static Integrity)', () => {
   it('kasir.js mendefinisikan getCartQtyMap dan syncCatalogCartBadges (cegah ReferenceError)', () => {
     const kasirSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'ui', 'kasir.js'), 'utf8');
     assert.match(kasirSrc, /function getCartQtyMap\s*\(/);
@@ -33,18 +33,18 @@ describe('Release Candidate v1.2.1 — Audit Regression Tests (Static Integrity)
     assert.equal(produkSrc.includes('simpanBarangMasuk'), false, 'dead import simpanBarangMasuk harus bersih');
   });
 
-  it('versi rilis sinkron di package.json, tauri.conf.json, dan Cargo.toml === 1.2.1', () => {
+  it('versi rilis sinkron di package.json, tauri.conf.json, dan Cargo.toml === 1.2.2', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
     const tauri = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'src-tauri', 'tauri.conf.json'), 'utf8'));
     const cargo = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri', 'Cargo.toml'), 'utf8');
     const cargoMatch = cargo.match(/^version\s*=\s*"([^"]+)"/m);
-    assert.equal(pkg.version, '1.2.1');
-    assert.equal(tauri.version, '1.2.1');
-    assert.equal(cargoMatch?.[1], '1.2.1');
+    assert.equal(pkg.version, '1.2.2');
+    assert.equal(tauri.version, '1.2.2');
+    assert.equal(cargoMatch?.[1], '1.2.2');
   });
 });
 
-describe('Release Candidate v1.2.1 — Audit Regression Tests (Data, Core, Services)', () => {
+describe('Release Candidate v1.2.2 — Audit Regression Tests (Data, Core, Services)', () => {
   let env;
 
   beforeEach(async () => {
