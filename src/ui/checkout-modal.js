@@ -348,21 +348,72 @@ export function openCheckoutModal({
     `;
   }
 
+  function computeCheckoutKpi() {
+    const total = getTotalNetto();
+    if (selectedMode === 'pending') {
+      return { total, received: 0, change: 0, kurang: 0, isPending: true };
+    }
+    if (selectedMode === 'cash') {
+      return {
+        total,
+        received: cashAmount,
+        change: Math.max(0, cashAmount - total),
+        kurang: Math.max(0, total - cashAmount),
+        isPending: false
+      };
+    }
+    if (selectedMode === 'split') {
+      const received = splitPayments.reduce((s, p) => s + p.jumlah, 0);
+      return {
+        total,
+        received,
+        change: hitungKembalianTunai(splitPayments, total),
+        kurang: Math.max(0, total - received),
+        isPending: false
+      };
+    }
+    return { total, received: total, change: 0, kurang: 0, isPending: false };
+  }
+
+  function formatKpiChangeState(kpi) {
+    if (kpi.isPending) {
+      return { cls: 'cm-v2-kpi--warn', label: 'Status', val: 'Belum Bayar' };
+    }
+    if (kpi.kurang > 0) {
+      return { cls: 'cm-v2-kpi--danger', label: 'Kurang Bayar', val: formatRupiah(kpi.kurang) };
+    }
+    if (kpi.change > 0) {
+      return { cls: 'cm-v2-kpi--ok', label: 'Kembalian', val: formatRupiah(kpi.change) };
+    }
+    return { cls: 'cm-v2-kpi--ok', label: 'Status', val: selectedMode === 'cash' ? 'Uang Pas' : 'Lunas' };
+  }
+
   function updateCashDisplayInPlace() {
     const displayEl = overlay.querySelector('#cm-v2-cash-display');
     const statusEl = overlay.querySelector('#cm-v2-cash-status');
-    if (!displayEl || !statusEl) return;
-
     const total = getTotalNetto();
-    displayEl.textContent = formatAngka(cashAmount);
-    const diff = cashAmount - total;
-    if (diff > 0) {
-      statusEl.innerHTML = `<div class="cm-v2-diff-pill cm-v2-diff-pill--ok">Kembalian: <strong class="num">${formatRupiah(diff)}</strong></div>`;
-    } else if (diff < 0) {
-      statusEl.innerHTML = `<div class="cm-v2-diff-pill cm-v2-diff-pill--danger">Kurang: <strong class="num">${formatRupiah(Math.abs(diff))}</strong></div>`;
-    } else {
-      statusEl.innerHTML = `<div class="cm-v2-diff-pill cm-v2-diff-pill--exact">Uang Pas</div>`;
+    if (displayEl && statusEl) {
+      displayEl.textContent = formatAngka(cashAmount);
+      const diff = cashAmount - total;
+      if (diff > 0) {
+        statusEl.innerHTML = `<div class="cm-v2-diff-pill cm-v2-diff-pill--ok">Kembalian: <strong class="num">${formatRupiah(diff)}</strong></div>`;
+      } else if (diff < 0) {
+        statusEl.innerHTML = `<div class="cm-v2-diff-pill cm-v2-diff-pill--danger">Kurang: <strong class="num">${formatRupiah(Math.abs(diff))}</strong></div>`;
+      } else {
+        statusEl.innerHTML = `<div class="cm-v2-diff-pill cm-v2-diff-pill--exact">Uang Pas</div>`;
+      }
     }
+
+    const kpi = computeCheckoutKpi();
+    const kpiState = formatKpiChangeState(kpi);
+    const kpiReceived = overlay.querySelector('#cm-v2-kpi-received');
+    const kpiCard = overlay.querySelector('#cm-v2-kpi-change-card');
+    const kpiLabel = overlay.querySelector('#cm-v2-kpi-change-label');
+    const kpiVal = overlay.querySelector('#cm-v2-kpi-change-val');
+    if (kpiReceived) kpiReceived.textContent = kpi.isPending ? 'Pending' : formatRupiah(kpi.received);
+    if (kpiCard) kpiCard.className = `cm-v2-kpi-card ${kpiState.cls}`;
+    if (kpiLabel) kpiLabel.textContent = kpiState.label;
+    if (kpiVal) kpiVal.textContent = kpiState.val;
   }
 
   function pressNumpadKey(key) {
@@ -530,7 +581,9 @@ export function openCheckoutModal({
   }
 
   function renderCheckoutView() {
-      const total = getTotalNetto();
+    const total = getTotalNetto();
+    const kpi = computeCheckoutKpi();
+    const kpiState = formatKpiChangeState(kpi);
     const meta = METHOD_META[selectedMode] || METHOD_META.cash;
     const isDlv = hasDeliveryData();
     const saranTunai = selectedMode === 'cash' ? hitungSaranUangTunai(total) : [];
@@ -613,6 +666,22 @@ export function openCheckoutModal({
                   </div>
                 ` : ''}
                 <button type="button" class="cm-v2-close" data-cm-close aria-label="Tutup">&times;</button>
+              </div>
+            </div>
+
+            <!-- 3-KPI Ringkas Kontras Tinggi -->
+            <div class="cm-v2-kpi-strip" aria-label="Ringkasan nominal pembayaran">
+              <div class="cm-v2-kpi-card">
+                <span class="cm-v2-kpi-label">Total Tagihan</span>
+                <strong id="cm-v2-kpi-total" class="cm-v2-kpi-val num">${formatRupiah(total)}</strong>
+              </div>
+              <div class="cm-v2-kpi-card">
+                <span class="cm-v2-kpi-label">Total Diterima</span>
+                <strong id="cm-v2-kpi-received" class="cm-v2-kpi-val num">${kpi.isPending ? 'Pending' : formatRupiah(kpi.received)}</strong>
+              </div>
+              <div id="cm-v2-kpi-change-card" class="cm-v2-kpi-card ${kpiState.cls}">
+                <span id="cm-v2-kpi-change-label" class="cm-v2-kpi-label">${escapeHtml(kpiState.label)}</span>
+                <strong id="cm-v2-kpi-change-val" class="cm-v2-kpi-val num">${escapeHtml(kpiState.val)}</strong>
               </div>
             </div>
 

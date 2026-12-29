@@ -3534,14 +3534,15 @@ kbd.kbd-key {
 }
 
 .stepper--compact .stepper-btn {
-  width: 24px;
-  height: 24px;
-  font-size: 14px;
+  width: 30px;
+  height: 30px;
+  font-size: 15px;
+  border-radius: 7px;
 }
 
 .stepper--compact .stepper-val {
-  min-width: 24px;
-  font-size: 12.5px;
+  min-width: 28px;
+  font-size: 13px;
 }
 
 .stepper-input {
@@ -3565,7 +3566,7 @@ kbd.kbd-key {
 
 .koi-total {
   text-align: right;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 800;
   color: var(--text);
   white-space: nowrap;
@@ -3784,14 +3785,46 @@ kbd.kbd-key {
   overflow: hidden;
 }
 
+.kasir-catalog-header {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
 .kasir-olsera-catalog-top {
   flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 10px;
+  padding: 9px 12px 6px;
   background: var(--surface);
-  border-bottom: 1px solid var(--border);
+}
+
+.kasir-catalog-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 0 12px 8px;
+  background: var(--surface);
+}
+
+.kasir-subbar-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.kasir-catalog-count {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-mute);
+  white-space: nowrap;
 }
 
 .kasir-olsera-search-wrap {
@@ -3811,13 +3844,18 @@ kbd.kbd-key {
 }
 
 .kasir-filter-icon-btn {
-  width: 36px;
-  height: 36px;
+  width: auto;
+  height: 32px;
+  padding: 0 10px;
+  gap: 5px;
   flex-shrink: 0;
   border-radius: 8px;
   border: 1.5px solid var(--border-strong);
   background: var(--surface-2);
   color: var(--text-soft);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3852,22 +3890,22 @@ kbd.kbd-key {
 
 .produk-grid--olsera {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(138px, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 9px;
   align-content: start;
 }
 
 .produk-card--olsera {
   position: relative;
-  padding: 9px 10px;
-  min-height: 78px;
+  padding: 10px 11px;
+  min-height: 86px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 10px;
   background: var(--surface);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 8px;
+  gap: 9px;
   box-shadow: var(--shadow-xs);
 }
 
@@ -3877,10 +3915,10 @@ kbd.kbd-key {
 }
 
 .produk-card-olsera-name {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--text);
-  line-height: 1.28;
+  line-height: 1.3;
   padding-right: 26px;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -3892,28 +3930,35 @@ kbd.kbd-key {
 .produk-card-olsera-foot {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   min-width: 0;
 }
 
 .olsera-stok-num {
-  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  font-size: 11.5px;
   font-weight: 800;
-  color: var(--text-soft);
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--ok-soft);
+  color: var(--ok-text);
 }
 
 .olsera-stok--low {
+  background: var(--warn-soft);
   color: var(--warn-text);
 }
 
 .olsera-stok--empty {
-  color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger-text);
 }
 
 .olsera-price-num {
   margin-left: auto;
   flex-shrink: 0;
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 800;
   color: var(--accent-text);
   white-space: nowrap;
@@ -5524,7 +5569,7 @@ kbd.kbd-key {
   align-items: center;
   gap: 6px;
   padding: 8px 12px;
-  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
   background: var(--surface);
   overflow-x: auto;
   flex-shrink: 0;
@@ -5647,12 +5692,12 @@ kbd.kbd-key {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 7px;
+  padding: 3px 9px;
   border-radius: 999px;
   border: 1px solid var(--accent-border);
   background: var(--accent-soft);
   color: var(--accent-text);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
   cursor: pointer;
   transition: background 0.12s, color 0.12s;
@@ -5662,44 +5707,74 @@ kbd.kbd-key {
   color: var(--accent-fg);
 }
 
-.kasir-pay-row {
+.cm-v2-kpi-strip {
+  flex-shrink: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 6px;
-  padding: 0;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px 14px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
 }
-.kasir-pay-row .kasir-btn-pay-olsera {
-  min-width: 0;
-}
-.kasir-btn-exact-cash {
-  border: 1.5px solid var(--ok-border);
-  background: var(--ok-soft);
-  color: var(--ok-text);
-  border-radius: 0;
-  padding: 0 14px;
-  cursor: pointer;
+.cm-v2-kpi-card {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
   gap: 2px;
+  min-width: 0;
+  padding: 8px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.cm-v2-kpi-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-mute);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.cm-v2-kpi-val {
+  font-size: 18px;
   font-weight: 800;
-  font-size: 12.5px;
+  line-height: 1.2;
+  color: var(--text);
   white-space: nowrap;
-  transition: background 0.12s, color 0.12s;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.kasir-btn-exact-cash:hover:not(:disabled) {
-  background: var(--ok);
-  color: #ffffff;
+.cm-v2-kpi--ok {
+  background: var(--ok-soft);
+  border-color: var(--ok-border);
 }
-.kasir-btn-exact-cash:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
+.cm-v2-kpi--ok .cm-v2-kpi-label,
+.cm-v2-kpi--ok .cm-v2-kpi-val {
+  color: var(--ok-text);
 }
-.kasir-btn-exact-hint {
-  font-size: 10px;
-  font-weight: 600;
-  opacity: 0.85;
+.cm-v2-kpi--danger {
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+}
+.cm-v2-kpi--danger .cm-v2-kpi-label,
+.cm-v2-kpi--danger .cm-v2-kpi-val {
+  color: var(--danger-text);
+}
+.cm-v2-kpi--warn {
+  background: var(--warn-soft);
+  border-color: var(--warn-border);
+}
+.cm-v2-kpi--warn .cm-v2-kpi-label,
+.cm-v2-kpi--warn .cm-v2-kpi-val {
+  color: var(--warn-text);
+}
+@media (max-width: 640px) {
+  .cm-v2-kpi-strip {
+    grid-template-columns: 1fr;
+    gap: 6px;
+    padding: 8px 10px;
+  }
+  .cm-v2-kpi-val {
+    font-size: 16px;
+  }
 }
 
 .dm-mode-toggle {

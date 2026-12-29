@@ -85,7 +85,7 @@ describe('Tauri v2 configuration & icons integrity', () => {
 
     assert.equal(conf.$schema, 'https://schema.tauri.app/config/2');
     assert.equal(conf.productName, 'POS Retail UMKM');
-    assert.equal(conf.version, '1.2.0');
+    assert.equal(conf.version, '1.2.1');
     assert.equal(conf.identifier, 'id.umkm.posretail');
     assert.equal(conf.build.beforeBuildCommand, 'node scripts/prepare-tauri-dist.mjs');
     assert.equal(conf.build.frontendDist, '../dist-tauri');

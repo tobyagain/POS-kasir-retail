@@ -259,13 +259,6 @@ function bindKasirPanelDelegation() {
     if (action === 'open-diskon') openDiskonNotaModal();
     if (action === 'preview-invoice') previewDraftInvoice();
     if (action === 'open-checkout') openCheckout();
-    if (action === 'exact-cash') {
-      if (isDeliveryActive()) {
-        showToast('Uang Pas instan hanya tersedia untuk pesanan tanpa delivery', 'info');
-        return;
-      }
-      bayarTunaiUangPasInstan();
-    }
     if (action === 'set-kasir-mode') {
       kasirMode = btn.dataset.mode === 'check' ? 'check' : 'sell';
       if (kasirMode !== 'check') priceCheckProduk = null;
@@ -552,94 +545,100 @@ async function renderKasir() {
             </button>
           </div>
 
-          <!-- 5. Tombol BAYAR HIJAU RAKSASA + Uang Pas Instan -->
-          <div class="kasir-pay-row">
-            <button type="button" data-action="open-checkout" id="btn-checkout" class="kasir-btn-pay-olsera" title="Lakukan Pembayaran (Ctrl+Z / F9 / F12)">
-              <span id="label-total" class="num kasir-btn-pay-amount">Rp 0</span>
-              <span class="kasir-btn-pay-hint">BAYAR &middot; F12 / Ctrl+Z</span>
-            </button>
-            <button type="button" data-action="exact-cash" id="btn-exact-cash" class="kasir-btn-exact-cash" title="Tunai Uang Pas Instan (Shift+F8)">
-              <span>Uang Pas</span>
-              <span class="kasir-btn-exact-hint">Shift+F8</span>
-            </button>
-          </div>
+          <!-- 5. Tombol BAYAR HIJAU RAKSASA -->
+          <button type="button" data-action="open-checkout" id="btn-checkout" class="kasir-btn-pay-olsera" title="Lakukan Pembayaran (Ctrl+Z / F9 / F12)">
+            <span id="label-total" class="num kasir-btn-pay-amount">Rp 0</span>
+            <span class="kasir-btn-pay-hint">BAYAR &middot; F12 / Ctrl+Z</span>
+          </button>
         </div>
       </div>
 
       <!-- PANEL KANAN (~68-72%): KATALOG PRODUK + KATEGORI DI BAWAH -->
       <div id="kasir-catalog-col" class="kasir-col kasir-catalog-col kasir-olsera-catalog-col">
         <div class="kasir-olsera-catalog-card">
-          <!-- Top Bar Katalog -->
-          <div class="kasir-olsera-catalog-top">
-            <div class="search-wrap kasir-olsera-search-wrap">
-              <span class="search-icon" aria-hidden="true">
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                  <circle cx="11" cy="11" r="8"></circle>
-                  <path d="m21 21-4.3-4.3"></path>
-                </svg>
-              </span>
-              <input
-                type="text"
-                id="input-search-produk"
-                placeholder="Cari produk atau scan barcode… (F4 / F5)"
-                autofocus>
+          <!-- Top Header Katalog (2 Baris Terstruktur) -->
+          <div class="kasir-catalog-header">
+            <div class="kasir-olsera-catalog-top">
+              <div class="search-wrap kasir-olsera-search-wrap">
+                <span class="search-icon" aria-hidden="true">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="11" cy="11" r="8"></circle>
+                    <path d="m21 21-4.3-4.3"></path>
+                  </svg>
+                </span>
+                <input
+                  type="text"
+                  id="input-search-produk"
+                  placeholder="Cari produk atau scan barcode… (F4 / F5)"
+                  autofocus>
+              </div>
+
+              <div class="kasir-mode-toggle" role="group" aria-label="Mode kasir">
+                <button type="button" id="btn-mode-sell" class="kasir-mode-btn ${kasirMode === 'sell' ? 'active' : ''}" data-action="set-kasir-mode" data-mode="sell">Mode Jual</button>
+                <button type="button" id="btn-mode-check" class="kasir-mode-btn ${kasirMode === 'check' ? 'active' : ''}" data-action="set-kasir-mode" data-mode="check">Cek Harga</button>
+              </div>
             </div>
 
-            <div class="view-toggle" role="group" aria-label="Tampilan katalog">
-              <button type="button" id="btn-view-grid" class="view-toggle-btn ${catalogView === 'grid' ? 'active' : ''}" data-action="catalog-view" data-view="grid" title="Tampilan Grid (Ctrl+G)" aria-label="Tampilan Grid" aria-pressed="${catalogView === 'grid'}">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <rect x="3" y="3" width="7" height="7" rx="1"></rect>
-                  <rect x="14" y="3" width="7" height="7" rx="1"></rect>
-                  <rect x="3" y="14" width="7" height="7" rx="1"></rect>
-                  <rect x="14" y="14" width="7" height="7" rx="1"></rect>
-                </svg>
-              </button>
-              <button type="button" id="btn-view-list" class="view-toggle-btn ${catalogView === 'list' ? 'active' : ''}" data-action="catalog-view" data-view="list" title="Tampilan List (Ctrl+G)" aria-label="Tampilan List" aria-pressed="${catalogView === 'list'}">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <line x1="8" y1="6" x2="21" y2="6"></line>
-                  <line x1="8" y1="12" x2="21" y2="12"></line>
-                  <line x1="8" y1="18" x2="21" y2="18"></line>
-                  <circle cx="4" cy="6" r="1"></circle>
-                  <circle cx="4" cy="12" r="1"></circle>
-                  <circle cx="4" cy="18" r="1"></circle>
-                </svg>
-              </button>
+            <div class="kasir-catalog-subbar">
+              <div class="kasir-subbar-left">
+                <div class="view-toggle" role="group" aria-label="Tampilan katalog">
+                  <button type="button" id="btn-view-grid" class="view-toggle-btn ${catalogView === 'grid' ? 'active' : ''}" data-action="catalog-view" data-view="grid" title="Tampilan Grid (Ctrl+G)" aria-label="Tampilan Grid" aria-pressed="${catalogView === 'grid'}">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+                      <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+                      <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+                      <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+                    </svg>
+                  </button>
+                  <button type="button" id="btn-view-list" class="view-toggle-btn ${catalogView === 'list' ? 'active' : ''}" data-action="catalog-view" data-view="list" title="Tampilan List (Ctrl+G)" aria-label="Tampilan List" aria-pressed="${catalogView === 'list'}">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <line x1="8" y1="6" x2="21" y2="6"></line>
+                      <line x1="8" y1="12" x2="21" y2="12"></line>
+                      <line x1="8" y1="18" x2="21" y2="18"></line>
+                      <circle cx="4" cy="6" r="1"></circle>
+                      <circle cx="4" cy="12" r="1"></circle>
+                      <circle cx="4" cy="18" r="1"></circle>
+                    </svg>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  id="btn-toggle-sort"
+                  class="olsera-sort-btn ${catalogSortMode === 'terlaris' ? 'active' : ''}"
+                  data-action="toggle-sort"
+                  title="Urutkan produk: A-Z atau Terlaris (30 hari terakhir)"
+                  aria-label="Urutkan produk"
+                  aria-pressed="${catalogSortMode === 'terlaris'}">
+                  ${catalogSortMode === 'terlaris' ? 'Terlaris' : 'A-Z'}
+                </button>
+
+                <button
+                  type="button"
+                  id="btn-toggle-zero-stock"
+                  class="kasir-filter-icon-btn ${hideZeroStock ? 'active' : ''}"
+                  data-action="toggle-zero-stock"
+                  title="Filter stok &gt; 0 (sembunyikan stok kosong)"
+                  aria-label="Sembunyikan produk stok 0"
+                  aria-pressed="${hideZeroStock}">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
+                  </svg>
+                  <span>Stok &gt; 0</span>
+                </button>
+
+                <span class="kasir-scanner-pill" title="Scanner USB HID aktif otomatis saat layar Kasir terbuka">
+                  <span class="kasir-scanner-dot" aria-hidden="true"></span>
+                  <span>Scanner Siap</span>
+                </span>
+              </div>
+
+              <span id="kasir-catalog-count" class="kasir-catalog-count num"></span>
             </div>
-
-            <button
-              type="button"
-              id="btn-toggle-sort"
-              class="olsera-sort-btn ${catalogSortMode === 'terlaris' ? 'active' : ''}"
-              data-action="toggle-sort"
-              title="Urutkan produk: A-Z atau Terlaris (30 hari terakhir)"
-              aria-label="Urutkan produk"
-              aria-pressed="${catalogSortMode === 'terlaris'}">
-              ${catalogSortMode === 'terlaris' ? 'Terlaris' : 'A-Z'}
-            </button>
-
-            <span class="kasir-scanner-pill" title="Scanner USB HID aktif otomatis saat layar Kasir terbuka">
-              <span class="kasir-scanner-dot" aria-hidden="true"></span>
-              <span>Scanner Siap</span>
-            </span>
-
-            <div class="kasir-mode-toggle" role="group" aria-label="Mode kasir">
-              <button type="button" id="btn-mode-sell" class="kasir-mode-btn ${kasirMode === 'sell' ? 'active' : ''}" data-action="set-kasir-mode" data-mode="sell">Mode Jual</button>
-              <button type="button" id="btn-mode-check" class="kasir-mode-btn ${kasirMode === 'check' ? 'active' : ''}" data-action="set-kasir-mode" data-mode="check">Cek Harga</button>
-            </div>
-
-            <button
-              type="button"
-              id="btn-toggle-zero-stock"
-              class="kasir-filter-icon-btn ${hideZeroStock ? 'active' : ''}"
-              data-action="toggle-zero-stock"
-              title="Filter stok &gt; 0 (sembunyikan stok kosong)"
-              aria-label="Sembunyikan produk stok 0"
-              aria-pressed="${hideZeroStock}">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
-              </svg>
-            </button>
           </div>
+
+          <!-- Strip Filter Kategori di atas produk -->
+          <div id="kasir-cat-strip" class="kasir-cat-strip" role="tablist" aria-label="Filter kategori produk"></div>
 
           <!-- Hasil Cek Harga (hanya tampil saat Mode Cek Harga aktif dan produk dipilih/discan) -->
           <div id="kasir-price-check-host"></div>
@@ -649,11 +648,8 @@ async function renderKasir() {
             <div id="produk-grid" class="${catalogView === 'list' ? 'produk-list-wrap' : 'produk-grid produk-grid--olsera'}"></div>
           </div>
 
-          <!-- Footer info jumlah & tombol Muat Lebih Banyak -->
+          <!-- Footer tombol Muat Lebih Banyak (hanya tampil jika masih ada produk tersembunyi) -->
           <div id="kasir-catalog-footer" class="kasir-catalog-footer" style="display:none;"></div>
-
-          <!-- Strip Filter Kategori di bawah -->
-          <div id="kasir-cat-strip" class="kasir-cat-strip" role="tablist" aria-label="Filter kategori produk"></div>
         </div>
       </div>
     </div>
@@ -1854,8 +1850,6 @@ async function simpanPendingDeliveryCepat() {
 function setQuickButtonsDisabled(flag) {
   const btnCheckout = document.getElementById('btn-checkout');
   if (btnCheckout) btnCheckout.disabled = flag;
-  const btnExact = document.getElementById('btn-exact-cash');
-  if (btnExact) btnExact.disabled = flag;
 }
 
 function syncHoldUI(heldCount = 0) {
@@ -2075,18 +2069,27 @@ function setCatalogView(view) {
 }
 
 function renderCatalogFooter(shownCount, totalCount) {
+  const countEl = document.getElementById('kasir-catalog-count');
   const footer = document.getElementById('kasir-catalog-footer');
+  const catSuffix = selectedKategori !== 'Semua' ? ` (${selectedKategori})` : '';
+
+  if (countEl) {
+    countEl.textContent = totalCount === 0
+      ? `0 produk${catSuffix}`
+      : `Menampilkan ${shownCount} dari ${totalCount} produk${catSuffix}`;
+  }
+
   if (!footer) return;
-  if (totalCount === 0) {
+  const hasMore = totalCount > 0 && shownCount < totalCount;
+  if (!hasMore) {
     footer.style.display = 'none';
     footer.innerHTML = '';
     return;
   }
-  const hasMore = shownCount < totalCount;
   footer.style.display = 'flex';
   footer.innerHTML = `
-    <span class="num">Menampilkan <strong>${shownCount}</strong> dari <strong>${totalCount}</strong> produk${selectedKategori !== 'Semua' ? ` (${escapeHtml(selectedKategori)})` : ''}</span>
-    ${hasMore ? `<button type="button" class="secondary btn-sm" data-action="load-more-catalog">Muat Lebih Banyak (+${Math.min(catalogView === 'list' ? 150 : 120, totalCount - shownCount)})</button>` : ''}
+    <span class="num">Masih ada <strong>${totalCount - shownCount}</strong> produk lainnya${selectedKategori !== 'Semua' ? ` di ${escapeHtml(selectedKategori)}` : ''}</span>
+    <button type="button" class="secondary btn-sm" data-action="load-more-catalog">Muat Lebih Banyak (+${Math.min(catalogView === 'list' ? 150 : 120, totalCount - shownCount)})</button>
   `;
 }
 
