@@ -1,5 +1,5 @@
 // UI Kas — Ledger kas masuk/keluar non-penjualan dalam shift aktif
-import { catatCashflow, listCashflow, KATEGORI } from '../services/cashflowService.js';
+import { catatCashflow, listCashflow, KATEGORI_MANUAL, KATEGORI_LABEL } from '../services/cashflowService.js';
 import { getShiftTerbuka } from '../services/shiftService.js';
 import { bindNumericInput, readNumericInput } from './numeric-input.js';
 import { escapeHtml, formatRupiah, formatWaktu, showToast } from './utils.js';
@@ -130,7 +130,7 @@ async function renderKas(shift) {
                       <div style="flex:1;">
                         <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                           <span class="badge ${c.jenis === 'masuk' ? 'badge-success' : 'badge-danger'}">${c.jenis === 'masuk' ? 'Masuk' : 'Keluar'}</span>
-                          <strong style="font-size:13.5px; color:var(--text);">${escapeHtml(c.kategori)}</strong>
+                          <strong style="font-size:13.5px; color:var(--text);">${escapeHtml(KATEGORI_LABEL[c.kategori] || c.kategori)}</strong>
                           <span class="badge badge-neutral">${c.tunai !== false ? 'Tunai Laci' : 'Non-Tunai'}</span>
                         </div>
                         <div style="font-size:12px; color:var(--text-soft); margin-top:4px;">${formatWaktu(c.tanggal)}${c.keterangan ? ` · ${escapeHtml(c.keterangan)}` : ''}</div>
@@ -157,10 +157,10 @@ async function renderKas(shift) {
     selectKategori.disabled = !jenis;
 
     if (jenis) {
-      const kategoriList = KATEGORI[jenis] || [];
+      const kategoriList = KATEGORI_MANUAL[jenis] || [];
       selectKategori.innerHTML = `
         <option value="">-- Pilih Kategori --</option>
-        ${kategoriList.map(k => `<option value="${escapeHtml(k)}">${escapeHtml(k)}</option>`).join('')}
+        ${kategoriList.map(k => `<option value="${escapeHtml(k)}">${escapeHtml(KATEGORI_LABEL[k] || k)}</option>`).join('')}
       `;
     } else {
       selectKategori.innerHTML = '<option value="">-- Pilih Jenis Dulu --</option>';

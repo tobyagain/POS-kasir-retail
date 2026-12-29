@@ -16,8 +16,9 @@ const SIZE_TALL = [GS, 0x21, 0x01]; // 1x width + 2x height (muat 32 karakter pe
 const SIZE_LARGE = [GS, 0x21, 0x11]; // 2x width + height
 const CUT_PAPER = [GS, 0x56, 0x00]; // Full cut
 
-export function renderESCPOS(receiptDoc, width = '58') {
+export function renderESCPOS(receiptDoc, width = '58', options = {}) {
   const charWidth = width === '80' ? 48 : 32;
+  const shouldCut = options?.cut !== false;
   const bytes = [];
 
   // Initialize
@@ -106,17 +107,41 @@ export function renderESCPOS(receiptDoc, width = '58') {
     }
   });
 
-  // Cut paper
+  // Feed & cut paper (opsional; default true demi kompatibilitas printer auto-cutter)
   bytes.push(LF, LF, LF);
-  bytes.push(...CUT_PAPER);
+  if (shouldCut) {
+    bytes.push(...CUT_PAPER);
+  }
 
   return new Uint8Array(bytes);
 }
 
-// Helper: string → byte array (CP437 / ASCII)
+/**
+ * Sanitasi / transliterasi karakter non-ASCII umum agar printer thermal tidak mencetak mojibake.
+ */
+export function sanitizeEscposText(str) {
+  return String(str ?? '')
+    .replace(/\u00A0/g, ' ')       // NBSP
+    .replace(/[·•∙]/g, '.')        // middle dot / bullet
+    .replace(/[—–−]/g, '-')        // em/en dash & minus sign
+    .replace(/…/g, '...')          // ellipsis
+    .replace(/×/g, 'x')            // multiplication sign
+    .replace(/[‘’`´]/g, "'")       // curly single quotes
+    .replace(/[“”]/g, '"')         // curly double quotes
+    .replace(/[→⇒]/g, '->')        // arrow right
+    .replace(/[←⇐]/g, '<-')        // arrow left
+    .replace(/\bRp\s*(?=\d)/g, 'Rp ') // rapikan spasi Rp hanya bila diikuti angka
+    .replace(/[^\x0A\x0D\x20-\x7E]/g, ''); // hapus non-ASCII tersisa agar aman di CP437
+}
+
+// Helper: string → byte array (ASCII aman CP437)
 function textToBytes(str) {
-  const encoder = new TextEncoder();
-  return Array.from(encoder.encode(str));
+  const clean = sanitizeEscposText(str);
+  const out = new Array(clean.length);
+  for (let i = 0; i < clean.length; i++) {
+    out[i] = clean.charCodeAt(i);
+  }
+  return out;
 }
 
 function formatRupiah(n) {

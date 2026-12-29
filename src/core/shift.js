@@ -68,6 +68,29 @@ export function hitungSelisih(kasFisik, kasSistem) {
 }
 
 /**
+ * Daftar pecahan uang tunai Rupiah untuk kalkulator hitung kas fisik.
+ */
+export const PECAHAN_RUPIAH = [100000, 50000, 20000, 10000, 5000, 2000, 1000, 500, 200, 100];
+
+/**
+ * Hitung total kas fisik dari peta jumlah lembar/koin per pecahan Rupiah.
+ * @param {Object<string|number, number>} counts mis. { 100000: 2, 50000: 3 }
+ * @returns {number}
+ */
+export function hitungTotalPecahan(counts = {}) {
+  if (!counts || typeof counts !== 'object') return 0;
+  let total = 0;
+  for (const pecahan of PECAHAN_RUPIAH) {
+    const raw = counts[pecahan] ?? counts[String(pecahan)] ?? 0;
+    const qty = Number(raw);
+    if (Number.isFinite(qty) && qty > 0) {
+      total += pecahan * Math.floor(qty);
+    }
+  }
+  return total;
+}
+
+/**
  * Ringkasan omzet per metode bayar (semua metode, exclude void).
  * Omzet TIDAK sama dengan kas laci — QRIS/transfer tetap omzet.
  * @param {Array} sales

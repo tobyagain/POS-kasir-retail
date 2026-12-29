@@ -3,6 +3,14 @@ import { DB_NAME, DB_VERSION, STORES } from './schema.js';
 
 let dbInstance = null;
 
+// Tutup koneksi DB aktif dan reset cache instance (berguna untuk multi-tab & testing)
+export function closeDB() {
+  if (dbInstance) {
+    try { dbInstance.close?.(); } catch (_) {}
+    dbInstance = null;
+  }
+}
+
 // Buka/upgrade DB — panggil sekali saat app start
 export function openDB() {
   return new Promise((resolve, reject) => {
@@ -16,6 +24,13 @@ export function openDB() {
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       dbInstance = request.result;
+      dbInstance.onversionchange = () => {
+        try { dbInstance?.close?.(); } catch (_) {}
+        dbInstance = null;
+      };
+      dbInstance.onclose = () => {
+        dbInstance = null;
+      };
       resolve(dbInstance);
     };
 
@@ -42,6 +57,8 @@ export function openDB() {
         metaTx.add({ key: 'counterStruk', value: { periode: '', next: 1 } });
         metaTx.add({ key: 'counterNota', value: { periode: '', next: 1 } });
         metaTx.add({ key: 'counterDelivery', value: { periode: '', next: 1 } });
+        metaTx.add({ key: 'counterRetur', value: { prefix: 'RET', resetBulanan: true, terakhir: 0, bulanTerakhir: null } });
+        metaTx.add({ key: 'counterReturBeli', value: { prefix: 'RB', resetBulanan: true, terakhir: 0, bulanTerakhir: null } });
         metaTx.add({ key: 'toko', value: { nama: 'Toko Saya', alamat: '', telp: '' } });
         metaTx.add({ key: 'printerEnabled', value: false });
         metaTx.add({ key: 'printerWidth', value: '58' });
@@ -90,6 +107,88 @@ export function openDB() {
           };
         }
       }
+
+      // Migrasi v2→v3: tambah store heldOrders + index performa non-unique
+      if (oldVersion < 3) {
+        const upgradeTx = event.target.transaction;
+        const createStoreIfMissing = (name) => {
+          if (db.objectStoreNames.contains(name)) return;
+          const storeDef = STORES.find(s => s.name === name);
+          if (!storeDef) return;
+          const store = db.createObjectStore(storeDef.name, {
+            keyPath: storeDef.keyPath,
+            autoIncrement: storeDef.autoIncrement || false
+          });
+          if (storeDef.indexes) {
+            storeDef.indexes.forEach(idx => {
+              store.createIndex(idx.name, idx.keyPath, { unique: idx.unique || false });
+            });
+          }
+        };
+        const ensureIndex = (storeName, indexName, keyPath, unique = false) => {
+          if (!db.objectStoreNames.contains(storeName)) return;
+          const store = upgradeTx.objectStore(storeName);
+          if (!store.indexNames.contains(indexName)) {
+            store.createIndex(indexName, keyPath, { unique });
+          }
+        };
+
+        createStoreIfMissing('heldOrders');
+        ensureIndex('products', 'aktif', 'aktif', false);
+        ensureIndex('purchases', 'noNota', 'noNota', false);
+        ensureIndex('sales', 'customerId', 'customerId', false);
+        ensureIndex('stockMoves', 'produkTanggal', ['produkId', 'tanggal'], false);
+        ensureIndex('deliveryOrders', 'noOrder', 'noOrder', false);
+      }
+
+      // Migrasi v3→v4: tambah store returns + seed counterRetur & counterReturBeli
+      if (oldVersion < 4) {
+        const upgradeTx = event.target.transaction;
+        if (!db.objectStoreNames.contains('returns')) {
+          const storeDef = STORES.find(s => s.name === 'returns');
+          if (storeDef) {
+            const store = db.createObjectStore(storeDef.name, {
+              keyPath: storeDef.keyPath,
+              autoIncrement: storeDef.autoIncrement || false
+            });
+            if (storeDef.indexes) {
+              storeDef.indexes.forEach(idx => {
+                store.createIndex(idx.name, idx.keyPath, { unique: idx.unique || false });
+              });
+            }
+          }
+        }
+
+        if (db.objectStoreNames.contains('meta')) {
+          const metaStore = upgradeTx.objectStore('meta');
+          const seedIfMissing = (key, value) => {
+            const req = metaStore.get(key);
+            req.onsuccess = () => {
+              if (!req.result) metaStore.put({ key, value });
+            };
+          };
+          seedIfMissing('counterRetur', { prefix: 'RET', resetBulanan: true, terakhir: 0, bulanTerakhir: null });
+          seedIfMissing('counterReturBeli', { prefix: 'RB', resetBulanan: true, terakhir: 0, bulanTerakhir: null });
+        }
+
+        // Backfill tipeOrder = 'delivery' untuk transaksi delivery legacy yang hanya punya field `delivery`
+        if (db.objectStoreNames.contains('sales')) {
+          const salesStore = upgradeTx.objectStore('sales');
+          if (typeof salesStore.openCursor === 'function') {
+            const cursorReq = salesStore.openCursor();
+            cursorReq.onsuccess = (ev) => {
+              const cursor = ev.target.result;
+              if (!cursor) return;
+              const sale = cursor.value;
+              if (sale && sale.delivery && !sale.tipeOrder) {
+                sale.tipeOrder = 'delivery';
+                cursor.update(sale);
+              }
+              cursor.continue();
+            };
+          }
+        }
+      }
     };
   });
 }
@@ -124,6 +223,24 @@ export async function getByIndex(storeName, indexName, value) {
     const idx = tx.objectStore(storeName).index(indexName);
     const req = idx.getAll(value);
     req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+// Hitung jumlah record via index tanpa memuat seluruh isi store
+export async function countByIndex(storeName, indexName, value) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, 'readonly');
+    const idx = tx.objectStore(storeName).index(indexName);
+    if (typeof idx.count === 'function') {
+      const req = value === undefined ? idx.count() : idx.count(value);
+      req.onsuccess = () => resolve(Number(req.result) || 0);
+      req.onerror = () => reject(req.error);
+      return;
+    }
+    const req = idx.getAll(value);
+    req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result.length : 0);
     req.onerror = () => reject(req.error);
   });
 }
@@ -174,8 +291,11 @@ export async function transaction(storeNames, mode, callback) {
   });
 }
 
-// Helper: generate ID dengan prefiks
+// Helper: generate ID dengan prefiks (crypto.randomUUID sesuai CLAUDE.md §6 + fallback aman)
 export function generateId(prefix) {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return `${prefix}_${globalThis.crypto.randomUUID()}`;
+  }
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 }
 

@@ -54,6 +54,23 @@ export async function riwayatMutasi(produkId, { limit = 50 } = {}) {
     .slice(0, limit);
 }
 
+/**
+ * Ambil tanggal opname terakhir per produk dalam 1 query index (`tipe = 'opname'`).
+ * Menghilangkan N+1 query saat membuka layar Opname Stok.
+ * @returns {Promise<Map<string, number>>} Map<produkId, lastTanggal>
+ */
+export async function getLastOpnameMap() {
+  const moves = await getByIndex('stockMoves', 'tipe', 'opname');
+  const map = new Map();
+  for (const m of (Array.isArray(moves) ? moves : [])) {
+    if (!m?.produkId) continue;
+    const ts = Number(m.tanggal) || 0;
+    const prev = map.get(m.produkId) || 0;
+    if (ts > prev) map.set(m.produkId, ts);
+  }
+  return map;
+}
+
 // List produk stok menipis (stok <= stokMin)
 export async function produkMenurun() {
   const { getAll } = await import('../data/db.js');

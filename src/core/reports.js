@@ -3,17 +3,46 @@
 
 export function alokasiPembayaranNetto(sale) {
   const payments = Array.isArray(sale.pembayaran) ? sale.pembayaran : [];
-  const totalDibayar = payments.reduce((sum, p) => sum + Number(p.jumlah || 0), 0);
+  const normalized = payments.map(p => ({ ...p, jumlah: Number(p.jumlah || 0) }));
+  const totalDibayar = normalized.reduce((sum, p) => sum + p.jumlah, 0);
   const totalNetto = Number(sale.totalNetto ?? totalDibayar);
   if (totalDibayar <= 0 || totalNetto < 0) return [];
-  let allocated = 0;
-  return payments.map((p, index) => {
-    const jumlah = index === payments.length - 1
-      ? totalNetto - allocated
-      : Math.floor(totalNetto * p.jumlah / totalDibayar);
-    allocated += jumlah;
-    return { ...p, jumlah };
+
+  let kelebihan = totalDibayar - totalNetto;
+  if (kelebihan <= 0) {
+    return normalized;
+  }
+
+  // Kembalian HANYA memotong komponen tunai terlebih dahulu (QRIS/transfer/kartu tetap utuh).
+  const adjusted = normalized.map(p => {
+    if (p.metode === 'tunai' && kelebihan > 0) {
+      const potong = Math.min(p.jumlah, kelebihan);
+      kelebihan -= potong;
+      return { ...p, jumlah: p.jumlah - potong };
+    }
+    return p;
   });
+
+  // Fallback jika data korup/legacy memiliki kelebihan non-tunai setelah seluruh tunai habis
+  if (kelebihan > 0) {
+    const remainingTotal = adjusted.reduce((sum, p) => sum + p.jumlah, 0);
+    if (remainingTotal <= 0) return adjusted;
+    let allocated = 0;
+    const positiveIndices = adjusted
+      .map((p, idx) => (p.jumlah > 0 ? idx : -1))
+      .filter(idx => idx >= 0);
+    const lastPositiveIdx = positiveIndices[positiveIndices.length - 1];
+    return adjusted.map((p, idx) => {
+      if (p.jumlah <= 0) return p;
+      const jumlah = idx === lastPositiveIdx
+        ? totalNetto - allocated
+        : Math.floor(totalNetto * p.jumlah / remainingTotal);
+      allocated += jumlah;
+      return { ...p, jumlah };
+    });
+  }
+
+  return adjusted;
 }
 
 /** Omzet per metode bayar dari daftar sale (exclude void).
@@ -93,12 +122,82 @@ export function totalDiskonPenjualan(sales) {
   return total;
 }
 
-/** 
- * Laba kotor = SUM((hargaJualSnapshot - hppSnapshot)*qty - diskonItem) - diskonNota.
- * diskonNota didistribusi proporsional ke setiap item berdasarkan subtotal.
- * Exclude void.
+/**
+ * Total nilai refund retur penjualan (exclude retur batal).
  */
-export function labaKotor(sales) {
+export function totalReturPenjualan(returns = []) {
+  let total = 0;
+  for (const r of (Array.isArray(returns) ? returns : [])) {
+    if (!r || r.batal) continue;
+    total += Math.max(0, Number(r.totalRefund || 0));
+  }
+  return total;
+}
+
+/**
+ * Total HPP barang retur dengan kondisi 'layak' (kembali ke stok jual).
+ */
+export function totalHppReturLayak(returns = []) {
+  let total = 0;
+  for (const r of (Array.isArray(returns) ? returns : [])) {
+    if (!r || r.batal) continue;
+    if (r.totalHppReturLayak !== undefined && r.totalHppReturLayak !== null) {
+      total += Math.max(0, Number(r.totalHppReturLayak || 0));
+    } else {
+      for (const it of (Array.isArray(r.items) ? r.items : [])) {
+        if (it?.kondisi === 'layak') {
+          total += Math.max(0, Number(it.hppSnapshot || 0)) * Math.max(0, Number(it.qty || 0));
+        }
+      }
+    }
+  }
+  return total;
+}
+
+/**
+ * Nilai aset persediaan (modal tertanam di rak) dari produk aktif.
+ * Stok minus di-clamp ke 0 agar tidak mengurangi nilai aset produk lain.
+ */
+export function hitungNilaiAsetStok(products = []) {
+  let totalNilaiAset = 0;
+  let totalNilaiJualPotensial = 0;
+  let jumlahSkuAktif = 0;
+  let jumlahUnitPositif = 0;
+  let jumlahSkuMinus = 0;
+
+  for (const p of (Array.isArray(products) ? products : [])) {
+    if (!p || p.aktif === false) continue;
+    jumlahSkuAktif += 1;
+    const stok = Number(p.stok || 0);
+    if (stok < 0) {
+      jumlahSkuMinus += 1;
+      continue;
+    }
+    if (stok > 0) {
+      const hpp = Math.max(0, Number(p.hpp || 0));
+      const hargaJual = Math.max(0, Number(p.hargaJual || 0));
+      jumlahUnitPositif += stok;
+      totalNilaiAset += stok * hpp;
+      totalNilaiJualPotensial += stok * hargaJual;
+    }
+  }
+
+  return {
+    totalNilaiAset: Math.round(totalNilaiAset),
+    totalNilaiJualPotensial: Math.round(totalNilaiJualPotensial),
+    jumlahSkuAktif,
+    jumlahUnitPositif,
+    jumlahSkuMinus
+  };
+}
+
+/** 
+ * Laba kotor = SUM((hargaJualSnapshot - hppSnapshot)*qty - diskonItem) - diskonNota
+ *              - totalReturPenjualan + totalHppReturLayak.
+ * diskonNota didistribusi proporsional ke setiap item berdasarkan subtotal.
+ * Exclude void. Kompatibel penuh bila `returns` tidak diberikan (default []).
+ */
+export function labaKotor(sales, returns = []) {
   let laba = 0;
   for (const s of sales) {
     if (s.void) continue;
@@ -106,20 +205,23 @@ export function labaKotor(sales) {
       laba += row.laba;
     }
   }
+  if (Array.isArray(returns) && returns.length > 0) {
+    laba = laba - totalReturPenjualan(returns) + totalHppReturLayak(returns);
+  }
   return laba;
 }
 
 /**
  * Laba bersih = laba kotor - biaya operasional.
  * Hanya cashflow keluar kategori 'operasional' yang mengurangi laba.
- * prive & beli_stok DIKECUALIKAN (hindari dobel hitung — stok sudah lewat HPP).
+ * prive, setor_kas, retur_penjualan, & beli_stok DIKECUALIKAN (hindari dobel hitung).
  */
-export function labaBersih(sales, cashflow) {
+export function labaBersih(sales, cashflow, returns = []) {
   let biaya = 0;
   for (const c of cashflow) {
     if (c.jenis === 'keluar' && c.kategori === 'operasional') biaya += c.nominal;
   }
-  return labaKotor(sales) - biaya;
+  return labaKotor(sales, returns) - biaya;
 }
 
 /** Produk dgn stok <= stokMin. */
@@ -189,31 +291,57 @@ export function ringkasanDelivery(sales) {
 }
 
 /**
- * Rincian penjualan & HPP per produk (exclude void).
- * Diskon nota dialokasikan proporsional sehingga jumlah totalLaba === labaKotor(sales).
+ * Rincian penjualan & HPP per produk (exclude void), memperhitungkan retur penjualan.
+ * - Retur 'layak': mengurangi totalQty, totalOmzet, totalHpp, dan totalLaba.
+ * - Retur 'rusak': mengurangi totalOmzet dan totalLaba (HPP tetap dihitung sebagai kerugian modal).
+ * Diskon nota dialokasikan proporsional sehingga jumlah totalLaba === labaKotor(sales, returns).
  */
-export function rincianProdukTerjual(sales) {
+export function rincianProdukTerjual(sales, returns = []) {
   const map = {};
+  const ensureRow = (produkId, nama) => {
+    const key = produkId || nama;
+    if (!map[key]) {
+      map[key] = {
+        produkId,
+        nama,
+        totalQty: 0,
+        totalOmzet: 0,
+        totalHpp: 0,
+        totalLaba: 0
+      };
+    }
+    return map[key];
+  };
+
   for (const s of sales) {
     if (s.void) continue;
     for (const row of alokasiItemSale(s)) {
-      const key = row.produkId || row.nama;
-      if (!map[key]) {
-        map[key] = {
-          produkId: row.produkId,
-          nama: row.nama,
-          totalQty: 0,
-          totalOmzet: 0,
-          totalHpp: 0,
-          totalLaba: 0
-        };
-      }
-      map[key].totalQty += row.qty;
-      map[key].totalOmzet += row.omzet;
-      map[key].totalHpp += row.hpp;
-      map[key].totalLaba += row.laba;
+      const target = ensureRow(row.produkId, row.nama);
+      target.totalQty += row.qty;
+      target.totalOmzet += row.omzet;
+      target.totalHpp += row.hpp;
+      target.totalLaba += row.laba;
     }
   }
+
+  for (const r of (Array.isArray(returns) ? returns : [])) {
+    if (!r || r.batal) continue;
+    for (const it of (Array.isArray(r.items) ? r.items : [])) {
+      const target = ensureRow(it.produkId, it.nama || 'Produk');
+      const qtyRetur = Math.max(0, Number(it.qty || 0));
+      const refund = Math.max(0, Number(it.subtotalRefund || 0));
+      const isLayak = it.kondisi === 'layak';
+      const hppLayak = isLayak ? Math.max(0, Number(it.hppSnapshot || 0)) * qtyRetur : 0;
+
+      if (isLayak) {
+        target.totalQty -= qtyRetur;
+        target.totalHpp -= hppLayak;
+      }
+      target.totalOmzet -= refund;
+      target.totalLaba = target.totalOmzet - target.totalHpp;
+    }
+  }
+
   return Object.values(map).sort((a, b) => (b.totalQty - a.totalQty) || (b.totalOmzet - a.totalOmzet));
 }
 
@@ -227,9 +355,20 @@ function defaultLocalDayKey(ts) {
 }
 
 /**
- * Rekap penjualan, HPP, operasional, dan laba bersih per tanggal lokal.
+ * Rekap penjualan, HPP, retur, operasional, dan laba bersih per tanggal lokal.
+ * Mendukung signature:
+ *   rekapHarian(sales, cashflow = [], returns = [], formatDayKey = defaultLocalDayKey)
+ *   rekapHarian(sales, cashflow = [], formatDayKey) (backward-compatible)
  */
-export function rekapHarian(sales, cashflow = [], formatDayKey = defaultLocalDayKey) {
+export function rekapHarian(sales, cashflow = [], returnsOrFormatter = [], maybeFormatDayKey = defaultLocalDayKey) {
+  let returns = [];
+  let formatDayKey = maybeFormatDayKey;
+  if (typeof returnsOrFormatter === 'function') {
+    formatDayKey = returnsOrFormatter;
+  } else if (Array.isArray(returnsOrFormatter)) {
+    returns = returnsOrFormatter;
+  }
+
   const days = {};
   const ensureDay = (tanggal) => {
     if (!days[tanggal]) {
@@ -262,6 +401,25 @@ export function rekapHarian(sales, cashflow = [], formatDayKey = defaultLocalDay
       day.hpp += row.hpp;
       day.labaKotor += row.laba;
     }
+  }
+
+  for (const r of returns) {
+    if (!r || r.batal) continue;
+    const day = ensureDay(formatDayKey(r.tanggal));
+    const refundTotal = Math.max(0, Number(r.totalRefund || 0));
+    let qtyLayak = 0;
+    let hppLayak = 0;
+    for (const it of (Array.isArray(r.items) ? r.items : [])) {
+      if (it?.kondisi === 'layak') {
+        const q = Math.max(0, Number(it.qty || 0));
+        qtyLayak += q;
+        hppLayak += Math.max(0, Number(it.hppSnapshot || 0)) * q;
+      }
+    }
+    day.totalQty -= qtyLayak;
+    day.omzet -= refundTotal;
+    day.hpp -= hppLayak;
+    day.labaKotor = day.labaKotor - refundTotal + hppLayak;
   }
 
   for (const c of cashflow) {
@@ -344,6 +502,9 @@ export function buildLaporanCSV({
     rows.push(['Total Qty Terjual', laporan.totalQty]);
   }
   rows.push(['Omzet', laporan.omzet]);
+  if (Number(laporan.totalRetur || 0) > 0) {
+    rows.push(['Total Retur Penjualan', Number(laporan.totalRetur)]);
+  }
   if (Number(laporan.totalOngkir || 0) > 0) {
     rows.push(['Total Ongkir (Pass-through)', Number(laporan.totalOngkir)]);
   }
@@ -353,7 +514,7 @@ export function buildLaporanCSV({
     ['Biaya Operasional', laporan.biayaOperasional],
     ['Laba Bersih', laporan.labaBersih],
     [],
-    ['Metode Bayar', 'Omzet']
+    ['Metode Bayar', 'Penerimaan']
   );
 
   const metodeEntries = Object.entries(laporan.perMetode || {});

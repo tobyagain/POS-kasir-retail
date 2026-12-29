@@ -153,12 +153,13 @@ export function openCheckoutModal({
 
   const activeMethods = Array.isArray(metodeAktif) && metodeAktif.length > 0 ? metodeAktif : ['tunai', 'qris'];
   const hasQris = activeMethods.includes('qris');
+  const hasTransfer = activeMethods.includes('transfer');
   const hasKartu = activeMethods.includes('kartu');
 
   const sidebarMethods = [
     'cash',
     ...(hasQris ? ['qris'] : []),
-    'transfer',
+    ...(hasTransfer ? ['transfer'] : []),
     ...(hasKartu ? ['kartu'] : []),
     'pending',
     'split'
@@ -167,7 +168,7 @@ export function openCheckoutModal({
   const splitMethodOptions = [
     { value: 'tunai', label: 'Tunai' },
     ...(hasQris ? [{ value: 'qris', label: 'QRIS' }] : []),
-    { value: 'transfer', label: 'Transfer' },
+    ...(hasTransfer ? [{ value: 'transfer', label: 'Transfer' }] : []),
     ...(hasKartu ? [{ value: 'kartu', label: 'Kartu' }] : [])
   ];
 
@@ -891,7 +892,7 @@ export function openCheckoutModal({
       renderCheckoutView();
       return;
     }
-    if (e.altKey && e.key.toLowerCase() === 't') {
+    if (e.altKey && e.key.toLowerCase() === 't' && hasTransfer) {
       e.preventDefault();
       e.stopImmediatePropagation();
       selectedMode = 'transfer';

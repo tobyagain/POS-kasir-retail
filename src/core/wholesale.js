@@ -70,3 +70,23 @@ export function formatWholesaleSummary(tiers) {
     .map(t => `>=${t.minQty}: Rp ${t.harga.toLocaleString('id-ID')}`)
     .join(', ');
 }
+
+/**
+ * Cari tier grosir terdekat berikutnya di atas `currentQty`.
+ * Mengembalikan `{ minQty, harga, needQty }` atau `null` jika tidak ada.
+ */
+export function getNextWholesaleTier(tiers, currentQty) {
+  const qty = Number(currentQty);
+  if (!Number.isFinite(qty) || qty <= 0) return null;
+  const normalized = normalizeWholesaleTiers(tiers);
+  for (const tier of normalized) {
+    if (tier.minQty > qty) {
+      return {
+        minQty: tier.minQty,
+        harga: tier.harga,
+        needQty: tier.minQty - qty
+      };
+    }
+  }
+  return null;
+}

@@ -1,18 +1,92 @@
 // UI Stok — Inventory KPIs, searchable stock table, opname, and audit trail
 import { listProduk } from '../services/productService.js';
-import { opnameStok, riwayatMutasi, produkMenurun } from '../services/stockService.js';
+import { opnameStok, riwayatMutasi, produkMenurun, getLastOpnameMap } from '../services/stockService.js';
+import { laporanNilaiAsetStok } from '../services/reportService.js';
 import { bindNumericInput, readNumericInput } from './numeric-input.js';
 import { escapeHtml, formatRupiah, formatWaktu, showToast } from './utils.js';
+
+const STOK_PAGE_SIZE = 50;
+let stokAllProduk = [];
+let stokCurrentPage = 1;
+let stokSearchQuery = '';
+let stokOnlyLow = false;
+let stokSearchTimer = null;
+
+let opnameAllProduk = [];
+let opnameLastMap = new Map();
+let opnameCurrentPage = 1;
+let opnameSearchQuery = '';
+let opnameSearchTimer = null;
+let opnameDraftValues = new Map();
 
 export async function initStokUI() {
   await renderMain();
 }
 
+function getFilteredStokList() {
+  const q = stokSearchQuery.trim().toLowerCase();
+  return stokAllProduk.filter((p) => {
+    const matchSearch = !q || p.nama.toLowerCase().includes(q) || (p.barcode || '').toLowerCase().includes(q);
+    const matchLow = !stokOnlyLow || p.stok <= p.stokMin;
+    return matchSearch && matchLow;
+  });
+}
+
+function renderStokTablePage() {
+  const tbody = document.getElementById('stok-tbody');
+  const pager = document.getElementById('stok-pagination');
+  if (!tbody) return;
+
+  const filtered = getFilteredStokList();
+  const totalPages = Math.max(1, Math.ceil(filtered.length / STOK_PAGE_SIZE));
+  if (stokCurrentPage > totalPages) stokCurrentPage = totalPages;
+  if (stokCurrentPage < 1) stokCurrentPage = 1;
+  const start = (stokCurrentPage - 1) * STOK_PAGE_SIZE;
+  const pageItems = filtered.slice(start, start + STOK_PAGE_SIZE);
+
+  if (pageItems.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6" class="text-gray text-center" style="padding:2rem;">Tidak ada produk yang cocok</td></tr>';
+  } else {
+    tbody.innerHTML = pageItems.map((p) => `
+      <tr>
+        <td style="font-weight:600; color:var(--text);">${escapeHtml(p.nama)}</td>
+        <td style="color:var(--text-soft);">${escapeHtml(p.satuan)}</td>
+        <td class="text-right">
+          <span class="badge ${p.stok <= p.stokMin ? 'badge-danger' : 'badge-success'}">
+            ${p.stok} ${escapeHtml(p.satuan)}
+          </span>
+        </td>
+        <td class="text-right" style="color:var(--text-soft);">${formatRupiah(p.hpp)}</td>
+        <td class="text-right" style="color:var(--text); font-weight:600;">${formatRupiah(p.stok > 0 ? p.stok * p.hpp : 0)}</td>
+        <td>
+          <button class="secondary btn-sm" data-action-global="lihat-mutasi" data-value="${escapeHtml(p.id)}" data-value2="${encodeURIComponent(p.nama)}">Riwayat</button>
+        </td>
+      </tr>
+    `).join('');
+  }
+
+  if (pager) {
+    const shownFrom = filtered.length === 0 ? 0 : start + 1;
+    const shownTo = Math.min(start + pageItems.length, filtered.length);
+    pager.innerHTML = `
+      <span>Menampilkan ${shownFrom}–${shownTo} dari ${filtered.length} produk (Halaman ${stokCurrentPage}/${totalPages})</span>
+      <div class="pagination-controls">
+        <button type="button" class="secondary btn-sm" data-stok-page="prev" ${stokCurrentPage <= 1 ? 'disabled' : ''}>&larr; Sebelumnya</button>
+        <button type="button" class="secondary btn-sm" data-stok-page="next" ${stokCurrentPage >= totalPages ? 'disabled' : ''}>Berikutnya &rarr;</button>
+      </div>
+    `;
+  }
+}
+
 async function renderMain() {
-  const menipis = await produkMenurun();
-  const produkList = await listProduk({ aktif: true });
-  const nilaiPersediaan = produkList.reduce((sum, p) => sum + (p.stok > 0 ? p.stok * p.hpp : 0), 0);
-  const stokAman = produkList.length - menipis.length;
+  const [menipis, allProduk, aset] = await Promise.all([
+    produkMenurun(),
+    listProduk({ aktif: true }),
+    laporanNilaiAsetStok()
+  ]);
+  stokAllProduk = allProduk;
+  const nilaiPersediaan = aset.totalNilaiAset;
+  const stokAman = aset.jumlahSkuAktif - menipis.length;
 
   const container = document.querySelector('[data-panel="stok"]');
   container.innerHTML = `
@@ -29,13 +103,13 @@ async function renderMain() {
         <div class="kpi-grid mb-2">
           <div class="kpi-card">
             <div class="kpi-label">Total SKU Aktif</div>
-            <div class="kpi-value">${produkList.length}</div>
+            <div class="kpi-value">${stokAllProduk.length}</div>
             <div class="kpi-sub">Produk dipantau</div>
           </div>
           <div class="kpi-card kpi-card--accent">
-            <div class="kpi-label">Nilai Persediaan</div>
+            <div class="kpi-label">Nilai Aset Stok</div>
             <div class="kpi-value">${formatRupiah(nilaiPersediaan)}</div>
-            <div class="kpi-sub">Total (Stok positif × HPP)</div>
+            <div class="kpi-sub">Modal tertanam &middot; Potensi jual ${formatRupiah(aset.totalNilaiJualPotensial)}${aset.jumlahSkuMinus > 0 ? ` &middot; ${aset.jumlahSkuMinus} SKU minus` : ''}</div>
           </div>
           <div class="kpi-card kpi-card--ok">
             <div class="kpi-label">Stok Aman</div>
@@ -64,11 +138,11 @@ async function renderMain() {
 
         <div class="card">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:0.85rem;">
-            <h3 class="card-title" style="margin:0;">Semua Produk (${produkList.length})</h3>
+            <h3 class="card-title" style="margin:0;">Semua Produk (${stokAllProduk.length})</h3>
             <div style="display:flex; align-items:center; gap:12px; flex:1; max-width:500px;">
-              <input type="text" id="stok-cari-produk" placeholder="Cari produk atau SKU..." style="flex:1; min-width:160px;">
+              <input type="text" id="stok-cari-produk" value="${escapeHtml(stokSearchQuery)}" placeholder="Cari produk atau SKU..." style="flex:1; min-width:160px;">
               <label style="display:flex; align-items:center; gap:6px; margin:0; cursor:pointer; white-space:nowrap;">
-                <input type="checkbox" id="stok-filter-menipis">
+                <input type="checkbox" id="stok-filter-menipis" ${stokOnlyLow ? 'checked' : ''}>
                 <span>Hanya menipis (${menipis.length})</span>
               </label>
             </div>
@@ -86,56 +160,113 @@ async function renderMain() {
                   <th>Aksi</th>
                 </tr>
               </thead>
-              <tbody>
-                ${produkList.length === 0 ? '<tr><td colspan="6" class="text-gray text-center" style="padding:2rem;">Belum ada produk aktif</td></tr>' : ''}
-                ${produkList.map(p => `
-                  <tr data-stok-row data-search="${escapeHtml((p.nama + ' ' + (p.barcode || '')).toLowerCase())}" data-menipis="${p.stok <= p.stokMin ? '1' : '0'}">
-                    <td style="font-weight:600; color:var(--text);">${escapeHtml(p.nama)}</td>
-                    <td style="color:var(--text-soft);">${escapeHtml(p.satuan)}</td>
-                    <td class="text-right">
-                      <span class="badge ${p.stok <= p.stokMin ? 'badge-danger' : 'badge-success'}">
-                        ${p.stok} ${escapeHtml(p.satuan)}
-                      </span>
-                    </td>
-                    <td class="text-right" style="color:var(--text-soft);">${formatRupiah(p.hpp)}</td>
-                    <td class="text-right" style="color:var(--text); font-weight:600;">${formatRupiah(p.stok > 0 ? p.stok * p.hpp : 0)}</td>
-                    <td>
-                      <button class="secondary btn-sm" data-action-global="lihat-mutasi" data-value="${escapeHtml(p.id)}" data-value2="${encodeURIComponent(p.nama)}">Riwayat</button>
-                    </td>
-                  </tr>
-                `).join('')}
-              </tbody>
+              <tbody id="stok-tbody"></tbody>
             </table>
           </div>
+          <div id="stok-pagination" class="pagination-bar"></div>
         </div>
       </div>
     </div>
   `;
 
+  renderStokTablePage();
+
   const searchInput = document.getElementById('stok-cari-produk');
   const filterMenipis = document.getElementById('stok-filter-menipis');
-  const applyStokFilter = () => {
-    const q = (searchInput?.value || '').trim().toLowerCase();
-    const onlyLow = Boolean(filterMenipis?.checked);
-    container.querySelectorAll('[data-stok-row]').forEach(tr => {
-      const matchSearch = !q || tr.dataset.search.includes(q);
-      const matchLow = !onlyLow || tr.dataset.menipis === '1';
-      tr.style.display = matchSearch && matchLow ? '' : 'none';
-    });
-  };
-  searchInput?.addEventListener('input', applyStokFilter);
-  filterMenipis?.addEventListener('change', applyStokFilter);
+  const pager = document.getElementById('stok-pagination');
+
+  searchInput?.addEventListener('input', () => {
+    clearTimeout(stokSearchTimer);
+    stokSearchTimer = setTimeout(() => {
+      stokSearchQuery = searchInput.value;
+      stokCurrentPage = 1;
+      renderStokTablePage();
+    }, 120);
+  });
+  filterMenipis?.addEventListener('change', () => {
+    stokOnlyLow = Boolean(filterMenipis.checked);
+    stokCurrentPage = 1;
+    renderStokTablePage();
+  });
+  pager?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-stok-page]');
+    if (!btn) return;
+    if (btn.dataset.stokPage === 'prev' && stokCurrentPage > 1) stokCurrentPage--;
+    if (btn.dataset.stokPage === 'next') stokCurrentPage++;
+    renderStokTablePage();
+  });
+}
+
+function getFilteredOpnameList() {
+  const q = opnameSearchQuery.trim().toLowerCase();
+  return opnameAllProduk.filter((p) =>
+    !q || p.nama.toLowerCase().includes(q) || (p.barcode || '').toLowerCase().includes(q)
+  );
+}
+
+function renderOpnameTablePage() {
+  const tbody = document.getElementById('opname-tbody');
+  const pager = document.getElementById('opname-pagination');
+  if (!tbody) return;
+
+  const filtered = getFilteredOpnameList();
+  const totalPages = Math.max(1, Math.ceil(filtered.length / STOK_PAGE_SIZE));
+  if (opnameCurrentPage > totalPages) opnameCurrentPage = totalPages;
+  if (opnameCurrentPage < 1) opnameCurrentPage = 1;
+  const start = (opnameCurrentPage - 1) * STOK_PAGE_SIZE;
+  const pageItems = filtered.slice(start, start + STOK_PAGE_SIZE);
+
+  if (pageItems.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6" class="text-gray text-center" style="padding:2rem;">Tidak ada produk yang cocok</td></tr>';
+  } else {
+    tbody.innerHTML = pageItems.map((p) => {
+      const draft = opnameDraftValues.has(p.id) ? opnameDraftValues.get(p.id) : p.stok;
+      const selisih = draft - p.stok;
+      const selText = selisih === 0 ? '-' : (selisih > 0 ? `+${selisih}` : `${selisih}`);
+      const selColor = selisih > 0 ? 'var(--ok)' : selisih < 0 ? 'var(--danger)' : 'var(--text-soft)';
+      const lastTs = opnameLastMap.get(p.id) || null;
+      return `
+        <tr id="row-${escapeHtml(p.id)}" data-opname-row="${escapeHtml(p.id)}">
+          <td style="font-weight:600; color:var(--text);">${escapeHtml(p.nama)}</td>
+          <td class="text-right">
+            <span id="stok-sistem-${escapeHtml(p.id)}" class="badge badge-info">${p.stok} ${escapeHtml(p.satuan)}</span>
+          </td>
+          <td style="width:120px;">
+            <input type="text" inputmode="numeric" id="input-${escapeHtml(p.id)}" data-opname-input="${escapeHtml(p.id)}" data-stok-sistem="${p.stok}" class="num" value="${Number(draft).toLocaleString('id-ID')}" style="width:100%; padding:7px 9px; text-align:right; font-weight:600;">
+          </td>
+          <td class="text-right num" id="selisih-${escapeHtml(p.id)}" style="font-weight:700; color:${selColor};">${selText}</td>
+          <td id="last-opname-${escapeHtml(p.id)}" style="font-size:12px; color:var(--text-soft);">
+            ${lastTs ? formatWaktu(lastTs) : '<span class="text-gray">Belum pernah</span>'}
+          </td>
+          <td>
+            <button id="btn-opname-${escapeHtml(p.id)}" class="primary btn-sm" data-action-global="simpan-opname" data-value="${escapeHtml(p.id)}" data-value2="${p.stok}" data-satuan="${escapeHtml(p.satuan)}">Simpan</button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  tbody.querySelectorAll('input[data-opname-input]').forEach((inp) => bindNumericInput(inp));
+
+  if (pager) {
+    const shownFrom = filtered.length === 0 ? 0 : start + 1;
+    const shownTo = Math.min(start + pageItems.length, filtered.length);
+    pager.innerHTML = `
+      <span>Menampilkan ${shownFrom}–${shownTo} dari ${filtered.length} produk (Halaman ${opnameCurrentPage}/${totalPages})</span>
+      <div class="pagination-controls">
+        <button type="button" class="secondary btn-sm" data-opname-page="prev" ${opnameCurrentPage <= 1 ? 'disabled' : ''}>&larr; Sebelumnya</button>
+        <button type="button" class="secondary btn-sm" data-opname-page="next" ${opnameCurrentPage >= totalPages ? 'disabled' : ''}>Berikutnya &rarr;</button>
+      </div>
+    `;
+  }
 }
 
 window.showOpnameStok = async () => {
-  const produkList = await listProduk({ aktif: true });
-
-  const lastOpname = {};
-  for (const p of produkList) {
-    const mutasi = await riwayatMutasi(p.id, { limit: 50 });
-    const opnameMove = mutasi.find(m => m.tipe === 'opname');
-    lastOpname[p.id] = opnameMove ? opnameMove.tanggal : null;
-  }
+  opnameAllProduk = await listProduk({ aktif: true });
+  opnameCurrentPage = 1;
+  opnameSearchQuery = '';
+  opnameDraftValues = new Map();
+  opnameLastMap = await getLastOpnameMap();
 
   const container = document.querySelector('[data-panel="stok"]');
   container.innerHTML = `
@@ -171,54 +302,54 @@ window.showOpnameStok = async () => {
                   <th>Aksi</th>
                 </tr>
               </thead>
-              <tbody>
-                ${produkList.map(p => `
-                  <tr id="row-${escapeHtml(p.id)}" data-opname-row data-search="${escapeHtml((p.nama + ' ' + (p.barcode || '')).toLowerCase())}">
-                    <td style="font-weight:600; color:var(--text);">${escapeHtml(p.nama)}</td>
-                    <td class="text-right">
-                      <span id="stok-sistem-${escapeHtml(p.id)}" class="badge badge-info">${p.stok} ${escapeHtml(p.satuan)}</span>
-                    </td>
-                    <td style="width:120px;">
-                      <input type="text" inputmode="numeric" id="input-${escapeHtml(p.id)}" class="num" value="${p.stok.toLocaleString('id-ID')}" style="width:100%; padding:7px 9px; text-align:right; font-weight:600;">
-                    </td>
-                    <td class="text-right num" id="selisih-${escapeHtml(p.id)}" style="font-weight:700;">-</td>
-                    <td id="last-opname-${escapeHtml(p.id)}" style="font-size:12px; color:var(--text-soft);">
-                      ${lastOpname[p.id] ? formatWaktu(lastOpname[p.id]) : '<span class="text-gray">Belum pernah</span>'}
-                    </td>
-                    <td>
-                      <button id="btn-opname-${escapeHtml(p.id)}" class="primary btn-sm" data-action-global="simpan-opname" data-value="${escapeHtml(p.id)}" data-value2="${p.stok}" data-satuan="${escapeHtml(p.satuan)}">Simpan</button>
-                    </td>
-                  </tr>
-                `).join('')}
-              </tbody>
+              <tbody id="opname-tbody"></tbody>
             </table>
           </div>
+          <div id="opname-pagination" class="pagination-bar"></div>
         </div>
       </div>
     </div>
   `;
 
+  renderOpnameTablePage();
+
   const opnameSearch = document.getElementById('opname-cari-produk');
+  const opnameTbody = document.getElementById('opname-tbody');
+  const opnamePager = document.getElementById('opname-pagination');
+
   opnameSearch?.addEventListener('input', () => {
-    const q = opnameSearch.value.trim().toLowerCase();
-    container.querySelectorAll('[data-opname-row]').forEach(tr => {
-      tr.style.display = !q || tr.dataset.search.includes(q) ? '' : 'none';
-    });
+    clearTimeout(opnameSearchTimer);
+    opnameSearchTimer = setTimeout(() => {
+      opnameSearchQuery = opnameSearch.value;
+      opnameCurrentPage = 1;
+      renderOpnameTablePage();
+    }, 120);
   });
 
-  produkList.forEach(p => {
-    const input = document.getElementById(`input-${p.id}`);
-    const selisihLabel = document.getElementById(`selisih-${p.id}`);
-    const btn = document.getElementById(`btn-opname-${p.id}`);
-    bindNumericInput(input);
-
-    input.addEventListener('input', () => {
-      const stokSistemNow = Number(btn?.dataset.value2 ?? p.stok);
-      const stokBaru = readNumericInput(input) || 0;
-      const selisih = stokBaru - stokSistemNow;
+  // Event delegation tunggal untuk input selisih opname
+  opnameTbody?.addEventListener('input', (e) => {
+    const input = e.target.closest('input[data-opname-input]');
+    if (!input) return;
+    const produkId = input.dataset.opnameInput;
+    const btn = document.getElementById(`btn-opname-${produkId}`);
+    const stokSistemNow = Number(btn?.dataset.value2 ?? input.dataset.stokSistem ?? 0);
+    const stokBaru = readNumericInput(input);
+    const safeBaru = Number.isSafeInteger(stokBaru) ? stokBaru : 0;
+    opnameDraftValues.set(produkId, safeBaru);
+    const selisihLabel = document.getElementById(`selisih-${produkId}`);
+    if (selisihLabel) {
+      const selisih = safeBaru - stokSistemNow;
       selisihLabel.textContent = selisih > 0 ? `+${selisih}` : `${selisih}`;
       selisihLabel.style.color = selisih > 0 ? 'var(--ok)' : selisih < 0 ? 'var(--danger)' : 'var(--text-soft)';
-    });
+    }
+  });
+
+  opnamePager?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-opname-page]');
+    if (!btn) return;
+    if (btn.dataset.opnamePage === 'prev' && opnameCurrentPage > 1) opnameCurrentPage--;
+    if (btn.dataset.opnamePage === 'next') opnameCurrentPage++;
+    renderOpnameTablePage();
   });
 };
 
@@ -244,7 +375,13 @@ window.simpanOpname = async (produkId, stokLama) => {
 
   try {
     await opnameStok(produkId, stokBaru);
+    const nowTs = Date.now();
+    opnameLastMap.set(produkId, nowTs);
+    opnameDraftValues.delete(produkId);
+    const item = opnameAllProduk.find(p => p.id === produkId);
+    if (item) item.stok = stokBaru;
     if (btn) btn.dataset.value2 = String(stokBaru);
+    if (input) input.dataset.stokSistem = String(stokBaru);
     const satuan = btn?.dataset.satuan || '';
     const sistemEl = document.getElementById(`stok-sistem-${produkId}`);
     if (sistemEl) sistemEl.textContent = `${stokBaru} ${satuan}`.trim();
@@ -254,7 +391,7 @@ window.simpanOpname = async (produkId, stokLama) => {
       selisihEl.style.color = 'var(--ok)';
     }
     const lastEl = document.getElementById(`last-opname-${produkId}`);
-    if (lastEl) lastEl.textContent = formatWaktu(Date.now());
+    if (lastEl) lastEl.textContent = formatWaktu(nowTs);
     showToast('Opname stok tersimpan', 'success');
   } catch (err) {
     showToast('Gagal opname: ' + err.message, 'error');

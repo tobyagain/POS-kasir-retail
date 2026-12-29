@@ -29,6 +29,24 @@ export function hitungTotalTagihan(subtotalBarang, diskonNota = 0, ongkir = 0) {
   return Math.max(0, subtotalBarang - diskonNota) + ongkir;
 }
 
+/**
+ * Hitung nominal diskon nota (integer rupiah) dari mode 'rp' atau 'pct'.
+ * - mode 'rp': bulatkan integer & clamp 0..subtotal
+ * - mode 'pct': clamp persen 0..100, bulatkan Math.round(subtotal * pct / 100), clamp 0..subtotal
+ */
+export function hitungDiskonNota({ subtotal = 0, mode = 'rp', value = 0 } = {}) {
+  const safeSubtotal = Math.max(0, Math.round(Number(subtotal) || 0));
+  const rawValue = Number(value);
+  if (safeSubtotal <= 0 || !Number.isFinite(rawValue) || rawValue <= 0) {
+    return 0;
+  }
+  if (mode === 'pct') {
+    const pct = Math.min(100, Math.max(0, rawValue));
+    return Math.min(safeSubtotal, Math.max(0, Math.round((safeSubtotal * pct) / 100)));
+  }
+  return Math.min(safeSubtotal, Math.max(0, Math.round(rawValue)));
+}
+
 // Validasi data pelanggan & ongkir untuk order delivery
 export function validateDeliveryInput(delivery) {
   if (!delivery || typeof delivery !== 'object') {

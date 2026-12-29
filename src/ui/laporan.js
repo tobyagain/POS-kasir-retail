@@ -1,5 +1,5 @@
 // UI Laporan — HPP (modal restock), margin, payment share bar, rincian produk, rekap harian, Export CSV
-import { laporanOmzetProfit, laporanStokMenurun } from '../services/reportService.js';
+import { laporanOmzetProfit, laporanStokMenurun, laporanNilaiAsetStok } from '../services/reportService.js';
 import { buildLaporanCSV } from '../core/reports.js';
 import { escapeHtml, formatRupiah, formatWaktu, getTodayDateInput, parseDateInputLocal, showToast } from './utils.js';
 
@@ -152,7 +152,10 @@ async function muatLaporanPeriode(dari, sampai, dariLabel, sampaiLabel) {
   harianEl.innerHTML = '<div class="text-center text-gray" style="padding:1rem;">Memuat...</div>';
 
   try {
-    const laporan = await laporanOmzetProfit(dari, sampai);
+    const [laporan, nilaiAset] = await Promise.all([
+      laporanOmzetProfit(dari, sampai),
+      laporanNilaiAsetStok()
+    ]);
     lastLaporanState = {
       dariLabel,
       sampaiLabel,
@@ -162,7 +165,7 @@ async function muatLaporanPeriode(dari, sampai, dariLabel, sampaiLabel) {
     };
     if (exportBtn) exportBtn.disabled = false;
 
-    renderLaporanOmzet(hasil, laporan);
+    renderLaporanOmzet(hasil, laporan, nilaiAset);
     renderRincianProduk(produkEl, laporan.rincianProduk || [], laporan);
     renderRekapHarian(harianEl, laporan.rekapHarian || [], laporan);
     if (trxCountEl) trxCountEl.textContent = String((laporan.rincianTransaksi || []).length);
@@ -220,8 +223,11 @@ function renderPaymentShare(perMetode, totalOmzet) {
   `;
 }
 
-function renderLaporanOmzet(hasil, laporan) {
+function renderLaporanOmzet(hasil, laporan, nilaiAset = null) {
   const omzetBarang = laporan.omzetBarang ?? laporan.omzet ?? 0;
+  const omzetBrutoBarang = laporan.omzetBrutoBarang ?? omzetBarang;
+  const totalRetur = Number(laporan.totalRetur || 0);
+  const jumlahRetur = Number(laporan.jumlahRetur || 0);
   const totalOngkir = Number(laporan.totalOngkir || 0);
   const totalPenerimaan = laporan.totalPenerimaan ?? (omzetBarang + totalOngkir);
   const deliveryInfo = laporan.delivery || null;
@@ -231,11 +237,20 @@ function renderLaporanOmzet(hasil, laporan) {
   hasil.innerHTML = `
     <div class="kpi-grid">
       <div class="kpi-card kpi-card--accent">
-        <div class="kpi-label" style="color:var(--accent-text);">OMZET</div>
+        <div class="kpi-label" style="color:var(--accent-text);">OMZET BERSIH</div>
         <div class="kpi-value">${formatRupiah(omzetBarang)}</div>
         <div class="kpi-sub">${laporan.totalTransaksi} transaksi · ${laporan.totalQty} qty</div>
+        ${jumlahRetur > 0 ? `<div class="kpi-sub" style="margin-top:2px;">Setelah retur -${formatRupiah(totalRetur)} (${jumlahRetur} retur)</div>` : ''}
         ${totalOngkir > 0 ? `<div class="kpi-sub" style="margin-top:2px;">+ Ongkir ${formatRupiah(totalOngkir)} (diterima ${formatRupiah(totalPenerimaan)})</div>` : ''}
       </div>
+
+      ${jumlahRetur > 0 ? `
+      <div class="kpi-card kpi-card--danger">
+        <div class="kpi-label" style="color:var(--danger);">RETUR PENJUALAN</div>
+        <div class="kpi-value" style="color:var(--danger);">-${formatRupiah(totalRetur)}</div>
+        <div class="kpi-sub">${jumlahRetur} transaksi retur</div>
+      </div>
+      ` : ''}
 
       <div class="kpi-card kpi-card--modal">
         <div class="kpi-label" style="color:var(--accent-text);">TOTAL HPP (MODAL)</div>
@@ -260,6 +275,14 @@ function renderLaporanOmzet(hasil, laporan) {
         <div class="kpi-value" style="color:#065f46;">${formatRupiah(laporan.labaBersih)}</div>
         <div class="kpi-sub">Kotor - Operasional</div>
       </div>
+
+      ${nilaiAset ? `
+      <div class="kpi-card">
+        <div class="kpi-label">NILAI ASET STOK</div>
+        <div class="kpi-value">${formatRupiah(nilaiAset.totalNilaiAset)}</div>
+        <div class="kpi-sub">${nilaiAset.jumlahSkuAktif} SKU aktif &middot; Jual ${formatRupiah(nilaiAset.totalNilaiJualPotensial)}${nilaiAset.jumlahSkuMinus > 0 ? ` &middot; ${nilaiAset.jumlahSkuMinus} minus` : ''}</div>
+      </div>
+      ` : ''}
     </div>
 
     ${deliveryInfo?.jumlahDelivery > 0 ? `
@@ -272,6 +295,16 @@ function renderLaporanOmzet(hasil, laporan) {
     <div class="split-2 mt-2">
       <div style="padding:1rem; background:var(--surface-2); border:1px solid var(--border); border-radius:8px;">
         <div style="font-size:12px; color:var(--text-soft); font-weight:700; margin-bottom:8px;">RINGKASAN KEUANGAN &amp; ALOKASI MODAL</div>
+        ${jumlahRetur > 0 ? `
+          <div style="display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid var(--border);">
+            <span>Omzet Barang Sebelum Retur</span>
+            <span class="num">${formatRupiah(omzetBrutoBarang)}</span>
+          </div>
+          <div style="display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid var(--border); color:var(--danger);">
+            <span>Retur Penjualan (${jumlahRetur} retur)</span>
+            <strong class="num">-${formatRupiah(totalRetur)}</strong>
+          </div>
+        ` : ''}
         <div style="display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid var(--border);">
           <span>Omzet Barang Netto</span>
           <strong class="num">${formatRupiah(omzetBarang)}</strong>

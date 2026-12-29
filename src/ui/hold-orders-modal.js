@@ -64,8 +64,15 @@ export function openHoldOrdersModal({ onResume, onChanged } = {}) {
     overlay.remove();
   };
 
-  const render = () => {
-    const orders = listHeldOrders();
+  const render = async () => {
+    let orders = [];
+    try {
+      orders = await listHeldOrders();
+    } catch (err) {
+      listEl.innerHTML = `<div class="hom-empty"><p>Gagal memuat pesanan diparkir: ${escapeHtml(err?.message || 'error')}</p></div>`;
+      if (countEl) countEl.textContent = '0 pesanan diparkir';
+      return;
+    }
     if (countEl) {
       countEl.textContent = `${orders.length} pesanan diparkir`;
     }
@@ -140,7 +147,7 @@ export function openHoldOrdersModal({ onResume, onChanged } = {}) {
   };
   document.addEventListener('keydown', onKeyDown, true);
 
-  overlay.addEventListener('click', (e) => {
+  overlay.addEventListener('click', async (e) => {
     if (e.target === overlay || e.target.closest('[data-hom-close]')) {
       close();
       return;
@@ -152,25 +159,32 @@ export function openHoldOrdersModal({ onResume, onChanged } = {}) {
     const id = btn.dataset.id;
 
     if (action === 'delete') {
-      deleteHeldOrder(id);
-      render();
-      if (typeof onChanged === 'function') onChanged();
+      try {
+        await deleteHeldOrder(id);
+        await render();
+        if (typeof onChanged === 'function') onChanged();
+      } catch (err) {
+        console.warn('Gagal hapus pesanan parkir:', err);
+      }
       return;
     }
 
     if (action === 'resume') {
-      const order = listHeldOrders().find(o => o.id === id);
-      close();
-      if (order && typeof onResume === 'function') {
-        onResume(order);
+      try {
+        const orders = await listHeldOrders();
+        const order = orders.find(o => o.id === id);
+        close();
+        if (order && typeof onResume === 'function') {
+          onResume(order);
+        }
+      } catch (err) {
+        console.warn('Gagal memuat pesanan parkir:', err);
       }
     }
   });
 
-  render();
-
-  const firstResume = overlay.querySelector('[data-hom-action="resume"]');
-  if (firstResume) {
-    setTimeout(() => firstResume.focus(), 0);
-  }
+  render().then(() => {
+    const firstResume = overlay.querySelector('[data-hom-action="resume"]');
+    if (firstResume) firstResume.focus();
+  });
 }

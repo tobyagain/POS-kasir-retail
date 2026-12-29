@@ -1,7 +1,7 @@
 // cashflowService — kas masuk/keluar non-penjualan
-import { getByKey, getByIndex, put, generateId } from '../data/db.js';
+import { transaction, generateId } from '../data/db.js';
 
-// Catat cashflow
+// Catat cashflow (atomik: verifikasi shift open + simpan dalam 1 transaksi readwrite)
 export async function catatCashflow({ shiftId, jenis, kategori, nominal, keterangan, tunai = true }) {
   if (!shiftId) throw new Error('shiftId wajib');
   if (!['masuk', 'keluar'].includes(jenis)) throw new Error('jenis harus masuk/keluar');
@@ -16,24 +16,33 @@ export async function catatCashflow({ shiftId, jenis, kategori, nominal, keteran
     throw new Error(`Kategori '${kategori}' tidak valid untuk ${jenis}. Pilih dari: ${KATEGORI[jenis].join(', ')}`);
   }
 
-  // Validasi shift masih open
-  const shift = await getByKey('shifts', shiftId);
-  if (!shift || shift.status !== 'open') {
-    throw new Error('Shift tidak terbuka');
-  }
+  let cashflow = null;
+  await transaction(['shifts', 'cashflow'], 'readwrite', (stores, tx) => {
+    const shiftReq = stores.shifts.get(shiftId);
+    shiftReq.onerror = () => tx.abort();
+    shiftReq.onsuccess = () => {
+      const shift = shiftReq.result;
+      if (!shift || shift.status !== 'open') {
+        tx._abortError = new Error('Shift tidak terbuka');
+        tx.abort();
+        return;
+      }
 
-  const cashflow = {
-    id: generateId('cf'),
-    shiftId,
-    tanggal: Date.now(),
-    jenis,
-    kategori: kategori || '',
-    nominal,
-    keterangan: keterangan || '',
-    tunai
-  };
+      cashflow = {
+        id: generateId('cf'),
+        shiftId,
+        tanggal: Date.now(),
+        jenis,
+        kategori: kategori || '',
+        nominal,
+        keterangan: keterangan || '',
+        tunai
+      };
 
-  await put('cashflow', cashflow);
+      stores.cashflow.put(cashflow);
+    };
+  });
+
   return cashflow;
 }
 
@@ -59,8 +68,25 @@ export async function listCashflow({ shiftId, dariTanggal, sampaiTanggal } = {})
   });
 }
 
-// Kategori default (bisa ditambah di pengaturan nanti)
+// Kategori valid (mencakup kategori sistem otomatis seperti retur_penjualan)
 export const KATEGORI = {
-  keluar: ['operasional', 'beli_stok', 'prive'],
+  keluar: ['operasional', 'setor_kas', 'prive', 'retur_penjualan', 'beli_stok'],
   masuk: ['modal_tambahan', 'lain']
+};
+
+// Kategori untuk dropdown input manual di UI Kas (tanpa kategori sistem otomatis)
+export const KATEGORI_MANUAL = {
+  keluar: ['operasional', 'setor_kas', 'prive'],
+  masuk: ['modal_tambahan', 'lain']
+};
+
+// Label ramah pengguna untuk tampilan UI & tabel riwayat cashflow
+export const KATEGORI_LABEL = {
+  operasional: 'Biaya Operasional',
+  setor_kas: 'Setor Kas / Bank (Cash Drop)',
+  prive: 'Prive / Ambil Pribadi',
+  retur_penjualan: 'Retur Penjualan (Otomatis)',
+  beli_stok: 'Pembelian Stok',
+  modal_tambahan: 'Modal Tambahan',
+  lain: 'Kas Masuk Lainnya'
 };

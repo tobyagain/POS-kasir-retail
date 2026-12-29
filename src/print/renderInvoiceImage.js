@@ -2,6 +2,7 @@
 
 const LOGICAL_WIDTH = 540;
 const SCALE = 2; // 1080px tajam untuk kirim lewat WhatsApp
+const MAX_CANVAS_HEIGHT = 14000; // Guard agar WebView/Chromium tidak crash pada order sangat panjang
 const PADDING = 28;
 const FONT_FAMILY = '"Plus Jakarta Sans", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif';
 
@@ -67,6 +68,9 @@ export function buildInvoiceData(record = {}, toko = {}) {
     ? Number(safeRecord.totalNetto)
     : Math.max(0, totalBruto - diskonNota) + ongkir;
 
+  const isDelivery = safeRecord.tipeOrder === 'delivery' || ongkir > 0 || Boolean(d.nama || d.alamat);
+  const judulDokumen = isDelivery ? 'DELIVERY ORDER' : 'NOTA PENJUALAN';
+
   const pembayaran = Array.isArray(safeRecord.pembayaran) ? safeRecord.pembayaran.map(p => ({ ...p })) : [];
   const kembalian = Number(safeRecord.kembalian || 0);
   const showLunasStamp = statusBayar === 'lunas';
@@ -74,6 +78,8 @@ export function buildInvoiceData(record = {}, toko = {}) {
 
   return {
     noDokumen,
+    isDelivery,
+    judulDokumen,
     statusBayar,
     showLunasStamp,
     paidAt,
@@ -360,10 +366,12 @@ export function renderInvoiceCanvas(invoiceData, options = {}) {
   for (const it of measuredItems) y += it.height;
   y += 14;
 
+  const showOngkirRow = Boolean(invoiceData.isDelivery || invoiceData.ongkir > 0);
+
   // Ringkasan
   y += 24; // subtotal barang
   if (invoiceData.diskonNota > 0) y += 22;
-  y += 22; // ongkir
+  if (showOngkirRow) y += 22; // ongkir
   y += 14; // divider + gap
   y += 34; // TOTAL TAGIHAN
   y += 22;
@@ -383,11 +391,17 @@ export function renderInvoiceCanvas(invoiceData, options = {}) {
   y += 26; // bottom padding
 
   const logicalHeight = Math.ceil(y);
+  const effectiveScale = logicalHeight * SCALE > MAX_CANVAS_HEIGHT
+    ? Math.max(0.5, MAX_CANVAS_HEIGHT / logicalHeight)
+    : SCALE;
+  const isHeightTruncated = logicalHeight * effectiveScale > MAX_CANVAS_HEIGHT;
+  const finalLogicalHeight = isHeightTruncated ? logicalHeight + 28 : logicalHeight;
+  const finalPixelHeight = Math.min(MAX_CANVAS_HEIGHT, Math.ceil(finalLogicalHeight * effectiveScale));
 
   // --- Resize canvas & draw pass ---
-  canvas.width = LOGICAL_WIDTH * SCALE;
-  canvas.height = logicalHeight * SCALE;
-  ctx.scale(SCALE, SCALE);
+  canvas.width = Math.ceil(LOGICAL_WIDTH * effectiveScale);
+  canvas.height = finalPixelHeight;
+  ctx.scale(effectiveScale, effectiveScale);
   ctx.textBaseline = 'top';
 
   // Background putih bersih
@@ -480,7 +494,7 @@ export function renderInvoiceCanvas(invoiceData, options = {}) {
 
   ctx.fillStyle = COLORS.teal;
   ctx.font = `700 11.5px ${FONT_FAMILY}`;
-  ctx.fillText('DELIVERY ORDER', PADDING + 14, cy + 12);
+  ctx.fillText(invoiceData.judulDokumen || (invoiceData.isDelivery ? 'DELIVERY ORDER' : 'NOTA PENJUALAN'), PADDING + 14, cy + 12);
 
   ctx.fillStyle = COLORS.textPrimary;
   ctx.font = `700 14.5px ${FONT_FAMILY}`;
@@ -671,8 +685,10 @@ export function renderInvoiceCanvas(invoiceData, options = {}) {
     cy += 22;
   }
 
-  drawSummaryRow('Ongkir', formatRupiah(invoiceData.ongkir));
-  cy += 22;
+  if (showOngkirRow) {
+    drawSummaryRow('Ongkir', formatRupiah(invoiceData.ongkir));
+    cy += 22;
+  }
 
   ctx.strokeStyle = COLORS.teal;
   ctx.lineWidth = 1.5;
@@ -764,6 +780,14 @@ export function renderInvoiceCanvas(invoiceData, options = {}) {
   ctx.fillStyle = COLORS.textMuted;
   ctx.font = `500 12.5px ${FONT_FAMILY}`;
   ctx.fillText('Terima kasih telah berbelanja!', LOGICAL_WIDTH / 2, cy);
+  if (isHeightTruncated) {
+    ctx.fillStyle = COLORS.bg;
+    const footerY = Math.max(0, Math.floor(MAX_CANVAS_HEIGHT / effectiveScale) - 24);
+    ctx.fillRect(0, footerY, LOGICAL_WIDTH, 24);
+    ctx.fillStyle = COLORS.textMuted;
+    ctx.font = `400 10.5px ${FONT_FAMILY}`;
+    ctx.fillText('Catatan: dokumen sangat panjang — sebagian baris mungkin dipotong.', LOGICAL_WIDTH / 2, footerY + 6);
+  }
   ctx.textAlign = 'left';
 
   // Stempel tinta resmi "LUNAS" (HANYA untuk invoice yang sudah lunas)

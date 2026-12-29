@@ -1,32 +1,41 @@
 // archiveService — arsip data lama, bersihkan DB untuk performa
-import { getAll, transaction, openDB } from '../data/db.js';
+import { getAll, transaction } from '../data/db.js';
 
 /**
- * Arsip transaksi & data terkait lebih lama dari cutoffDate.
- * Export ke JSON, lalu hapus dari IndexedDB.
- * 
- * @param {number} cutoffDate - epoch ms, data sebelum ini diarsipkan
- * @returns {object} { archived: {...}, deletedCounts: {...} }
+ * Kumpulkan data lama untuk diarsipkan tanpa menghapus dari DB.
+ * Shift dipilih berdasarkan `status === 'closed' && tutup < cutoffDate`, lalu
+ * `sales` & `cashflow` dipilih berdasarkan keanggotaan `oldShiftIds` agar 0 orphan record.
  */
-export async function archiveOldData(cutoffDate) {
-  const sales = await getAll('sales');
-  const purchases = await getAll('purchases');
-  const shifts = await getAll('shifts');
-  const cashflow = await getAll('cashflow');
-  const stockMoves = await getAll('stockMoves');
-  const deliveryOrders = await getAll('deliveryOrders');
+async function collectArchiveData(cutoffDate) {
+  const [sales, purchases, shifts, cashflow, stockMoves, deliveryOrders, returns] = await Promise.all([
+    getAll('sales'),
+    getAll('purchases'),
+    getAll('shifts'),
+    getAll('cashflow'),
+    getAll('stockMoves'),
+    getAll('deliveryOrders'),
+    getAll('returns')
+  ]);
 
-  // Filter data lama (jangan sentuh shift yang masih terbuka beserta transaksinya)
-  const openShiftIds = new Set(shifts.filter(sh => sh.status === 'open').map(sh => sh.id));
-  const oldShifts = shifts.filter(sh => sh.status === 'closed' && sh.buka < cutoffDate);
-  const oldSales = sales.filter(s => s.tanggal < cutoffDate && !openShiftIds.has(s.shiftId));
+  const oldShifts = shifts.filter(
+    sh => sh.status === 'closed' && Number.isFinite(sh.tutup) && sh.tutup < cutoffDate
+  );
+  const oldShiftIds = new Set(oldShifts.map(sh => sh.id));
+  const oldSales = sales.filter(s => oldShiftIds.has(s.shiftId));
+  const oldSaleIds = new Set(oldSales.map(s => s.id));
+  const oldCashflow = cashflow.filter(c => oldShiftIds.has(c.shiftId));
+  const oldReturns = returns.filter(r => oldShiftIds.has(r.shiftId) || oldSaleIds.has(r.saleId));
   const oldPurchases = purchases.filter(p => p.tanggal < cutoffDate);
-  const oldCashflow = cashflow.filter(c => c.tanggal < cutoffDate && !openShiftIds.has(c.shiftId));
   const oldStockMoves = stockMoves.filter(m => m.tanggal < cutoffDate);
-  // Hanya order delivery final (lunas) atau batal; JANGAN arsipkan order pending aktif
-  const oldDeliveryOrders = deliveryOrders.filter(o => o.tanggal < cutoffDate && (o.statusBayar === 'lunas' || o.batal));
+  // Hanya arsipkan order delivery final (lunas yang sale-nya ikut diarsip) atau batal sebelum cutoff
+  const oldDeliveryOrders = deliveryOrders.filter(o => {
+    if (o.batal) return o.tanggal < cutoffDate;
+    if (o.statusBayar === 'lunas') {
+      return o.saleId ? oldSaleIds.has(o.saleId) : o.tanggal < cutoffDate;
+    }
+    return false;
+  });
 
-  // Arsip bundle
   const archive = {
     exportDate: Date.now(),
     cutoffDate,
@@ -35,57 +44,96 @@ export async function archiveOldData(cutoffDate) {
     shifts: oldShifts,
     cashflow: oldCashflow,
     stockMoves: oldStockMoves,
-    deliveryOrders: oldDeliveryOrders
+    deliveryOrders: oldDeliveryOrders,
+    returns: oldReturns
   };
 
-  // Hapus dari IndexedDB
-  const db = await openDB();
+  const deletedCounts = {
+    sales: oldSales.length,
+    purchases: oldPurchases.length,
+    shifts: oldShifts.length,
+    cashflow: oldCashflow.length,
+    stockMoves: oldStockMoves.length,
+    deliveryOrders: oldDeliveryOrders.length,
+    returns: oldReturns.length
+  };
+
+  return { archive, deletedCounts };
+}
+
+/**
+ * Arsip transaksi & data terkait lebih lama dari cutoffDate.
+ * Jika `beforeDelete(archive)` diberikan, ia dieksekusi & ditunggu selesai SEBELUM
+ * data dihapus dari IndexedDB (jika gagal/throw, DB tetap utuh).
+ *
+ * @param {number} cutoffDate - epoch ms, data sebelum ini diarsipkan
+ * @param {{ beforeDelete?: (archive: object) => (void|Promise<void>) }} [options]
+ * @returns {Promise<{ archived: object, deletedCounts: object }>}
+ */
+export async function archiveOldData(cutoffDate, { beforeDelete } = {}) {
+  const { archive, deletedCounts } = await collectArchiveData(cutoffDate);
+
+  const totalToDelete = Object.values(deletedCounts).reduce((sum, n) => sum + n, 0);
+  if (totalToDelete === 0) {
+    return { archived: archive, deletedCounts };
+  }
+
+  // Pastikan export/download selesai sebelum menghapus record dari DB
+  if (typeof beforeDelete === 'function') {
+    await beforeDelete(archive);
+  }
+
   await transaction(
-    ['sales', 'purchases', 'shifts', 'cashflow', 'stockMoves', 'deliveryOrders'],
+    ['sales', 'purchases', 'shifts', 'cashflow', 'stockMoves', 'deliveryOrders', 'returns'],
     'readwrite',
     (stores) => {
-      oldDeliveryOrders.forEach(o => stores.deliveryOrders.delete(o.id));
-      oldSales.forEach(s => stores.sales.delete(s.id));
-      oldPurchases.forEach(p => stores.purchases.delete(p.id));
-      oldShifts.forEach(sh => stores.shifts.delete(sh.id));
-      oldCashflow.forEach(c => stores.cashflow.delete(c.id));
-      oldStockMoves.forEach(m => stores.stockMoves.delete(m.id));
+      archive.returns.forEach(r => stores.returns.delete(r.id));
+      archive.deliveryOrders.forEach(o => stores.deliveryOrders.delete(o.id));
+      archive.sales.forEach(s => stores.sales.delete(s.id));
+      archive.purchases.forEach(p => stores.purchases.delete(p.id));
+      archive.shifts.forEach(sh => stores.shifts.delete(sh.id));
+      archive.cashflow.forEach(c => stores.cashflow.delete(c.id));
+      archive.stockMoves.forEach(m => stores.stockMoves.delete(m.id));
     }
   );
 
   return {
     archived: archive,
-    deletedCounts: {
-      sales: oldSales.length,
-      purchases: oldPurchases.length,
-      shifts: oldShifts.length,
-      cashflow: oldCashflow.length,
-      stockMoves: oldStockMoves.length,
-      deliveryOrders: oldDeliveryOrders.length
-    }
+    deletedCounts
   };
+}
+
+function downloadArchiveFile(archive, cutoff) {
+  if (typeof document === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined') {
+    throw new Error('Environment browser tidak mendukung download arsip');
+  }
+  const json = JSON.stringify(archive);
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `arsip-${formatDate(cutoff)}-to-${formatDate(archive.exportDate)}.json`;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  try {
+    a.click();
+  } finally {
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 }
 
 /**
  * Arsip otomatis data >1 tahun (atau threshold setting).
- * Panggil dari UI Pengaturan atau cron manual.
+ * Download file arsip JSON terlebih dahulu sebelum menghapus data dari IndexedDB.
  */
 export async function autoArchiveOldData(thresholdMonths = 12) {
   const now = Date.now();
   const cutoff = now - (thresholdMonths * 30 * 24 * 60 * 60 * 1000);
-  
-  const result = await archiveOldData(cutoff);
-  
-  // Download arsip JSON
-  const blob = new Blob([JSON.stringify(result.archived, null, 2)], {
-    type: 'application/json'
+
+  const result = await archiveOldData(cutoff, {
+    beforeDelete: (archive) => downloadArchiveFile(archive, cutoff)
   });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `arsip-${formatDate(cutoff)}-to-${formatDate(result.archived.exportDate)}.json`;
-  a.click();
-  URL.revokeObjectURL(url);
 
   return result.deletedCounts;
 }
@@ -100,9 +148,10 @@ export async function restoreArchive(archiveJson) {
     : archiveJson;
 
   await transaction(
-    ['sales', 'purchases', 'shifts', 'cashflow', 'stockMoves', 'deliveryOrders'],
+    ['sales', 'purchases', 'shifts', 'cashflow', 'stockMoves', 'deliveryOrders', 'returns'],
     'readwrite',
     (stores) => {
+      archive.returns?.forEach(r => stores.returns.put(r));
       archive.deliveryOrders?.forEach(o => stores.deliveryOrders.put(o));
       archive.sales?.forEach(s => stores.sales.put(s));
       archive.purchases?.forEach(p => stores.purchases.put(p));
@@ -119,7 +168,8 @@ export async function restoreArchive(archiveJson) {
       shifts: archive.shifts?.length || 0,
       cashflow: archive.cashflow?.length || 0,
       stockMoves: archive.stockMoves?.length || 0,
-      deliveryOrders: archive.deliveryOrders?.length || 0
+      deliveryOrders: archive.deliveryOrders?.length || 0,
+      returns: archive.returns?.length || 0
     }
   };
 }

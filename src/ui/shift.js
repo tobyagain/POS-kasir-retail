@@ -139,7 +139,7 @@ async function renderShiftAktif(shift) {
   const totalOmzetBarang = omzetBarang(salesValid);
   const totalOngkirShift = totalOngkir(salesValid);
 
-  const { hitungKasSistem, totalTunaiPenjualan, totalKasManual } = await import('../core/shift.js');
+  const { hitungKasSistem, totalTunaiPenjualan, totalKasManual, PECAHAN_RUPIAH, hitungTotalPecahan } = await import('../core/shift.js');
   const kasSistem = hitungKasSistem(shift, sales, cashflows);
   const totalTunai = totalTunaiPenjualan(sales);
   const { masuk: kasMasuk, keluar: kasKeluar } = totalKasManual(cashflows);
@@ -268,6 +268,25 @@ async function renderShiftAktif(shift) {
             </div>
           </div>
 
+          <details class="denom-details" id="shift-denom-calc">
+            <summary>
+              <span>Kalkulator Pecahan Kas (Opsional)</span>
+              <span class="num" id="shift-denom-summary" style="color:var(--accent-text);">Rp 0</span>
+            </summary>
+            <div class="denom-grid">
+              ${PECAHAN_RUPIAH.map(p => `
+                <label class="denom-row" style="margin:0;">
+                  <span class="denom-label num">${p.toLocaleString('id-ID')}</span>
+                  <input type="text" inputmode="numeric" class="denom-input num" data-denom="${p}" placeholder="0" aria-label="Jumlah lembar/koin Rp ${p.toLocaleString('id-ID')}">
+                </label>
+              `).join('')}
+            </div>
+            <div class="denom-foot">
+              <span>Total Hitungan Pecahan: <strong id="shift-denom-total" class="num">Rp 0</strong></span>
+              <button type="button" class="secondary btn-sm" id="shift-denom-reset">Reset Pecahan</button>
+            </div>
+          </details>
+
           <form id="form-tutup-shift" style="display:flex; gap:1rem; align-items:flex-end; flex-wrap:wrap;">
             <div style="flex:1; min-width:220px;">
               <label>Kas Fisik di Laci (Hitung Manual) <span class="text-red">*</span></label>
@@ -285,7 +304,7 @@ async function renderShiftAktif(shift) {
   const selisihPreview = document.getElementById('shift-selisih-preview');
   bindNumericInput(kasFisikInput);
 
-  kasFisikInput?.addEventListener('input', () => {
+  const updateSelisihPreview = () => {
     const raw = kasFisikInput.value.replace(/\D/g, '');
     if (!raw) {
       selisihPreview.textContent = 'Isi kas fisik di bawah';
@@ -302,6 +321,41 @@ async function renderShiftAktif(shift) {
     } else {
       selisihPreview.textContent = `${formatRupiah(sel)} (Kurang)`;
       selisihPreview.style.color = 'var(--danger)';
+    }
+  };
+
+  kasFisikInput?.addEventListener('input', updateSelisihPreview);
+
+  const denomWrap = document.getElementById('shift-denom-calc');
+  const denomTotalEl = document.getElementById('shift-denom-total');
+  const denomSummaryEl = document.getElementById('shift-denom-summary');
+  const denomResetBtn = document.getElementById('shift-denom-reset');
+  const recalcDenom = () => {
+    if (!denomWrap) return;
+    const counts = {};
+    denomWrap.querySelectorAll('input[data-denom]').forEach((inp) => {
+      const clean = inp.value.replace(/\D/g, '');
+      if (inp.value !== clean) inp.value = clean;
+      counts[inp.dataset.denom] = clean ? parseInt(clean, 10) : 0;
+    });
+    const total = hitungTotalPecahan(counts);
+    const fmt = formatRupiah(total);
+    if (denomTotalEl) denomTotalEl.textContent = fmt;
+    if (denomSummaryEl) denomSummaryEl.textContent = fmt;
+    if (kasFisikInput) {
+      kasFisikInput.value = total > 0 ? total.toLocaleString('id-ID') : '';
+      updateSelisihPreview();
+    }
+  };
+  denomWrap?.addEventListener('input', (e) => {
+    if (e.target.closest('input[data-denom]')) recalcDenom();
+  });
+  denomResetBtn?.addEventListener('click', () => {
+    denomWrap?.querySelectorAll('input[data-denom]').forEach((inp) => { inp.value = ''; });
+    recalcDenom();
+    if (kasFisikInput) {
+      kasFisikInput.value = '0';
+      updateSelisihPreview();
     }
   });
 

@@ -1,8 +1,8 @@
-// Schema IndexedDB v2 — satu sumber kebenaran untuk store + index
+// Schema IndexedDB v4 — satu sumber kebenaran untuk store + index
 // Lihat docs/DATA-MODEL.md untuk struktur lengkap
 
 export const DB_NAME = 'posretail';
-export const DB_VERSION = 2;
+export const DB_VERSION = 4;
 
 // Definisi store: { name, keyPath, autoIncrement?, indexes: [{name, keyPath, unique?}] }
 export const STORES = [
@@ -12,7 +12,8 @@ export const STORES = [
     indexes: [
       { name: 'barcode', keyPath: 'barcode', unique: false },
       { name: 'nama', keyPath: 'nama', unique: false },
-      { name: 'kategori', keyPath: 'kategori', unique: false }
+      { name: 'kategori', keyPath: 'kategori', unique: false },
+      { name: 'aktif', keyPath: 'aktif', unique: false }
     ]
   },
   {
@@ -20,7 +21,8 @@ export const STORES = [
     keyPath: 'id',
     indexes: [
       { name: 'tanggal', keyPath: 'tanggal', unique: false },
-      { name: 'supplier', keyPath: 'supplier', unique: false }
+      { name: 'supplier', keyPath: 'supplier', unique: false },
+      { name: 'noNota', keyPath: 'noNota', unique: false }
     ]
   },
   {
@@ -31,7 +33,8 @@ export const STORES = [
       { name: 'shiftId', keyPath: 'shiftId', unique: false },
       { name: 'tanggal', keyPath: 'tanggal', unique: false },
       { name: 'void', keyPath: 'void', unique: false },
-      { name: 'tipeOrder', keyPath: 'tipeOrder', unique: false }
+      { name: 'tipeOrder', keyPath: 'tipeOrder', unique: false },
+      { name: 'customerId', keyPath: 'customerId', unique: false }
     ]
   },
   {
@@ -58,7 +61,8 @@ export const STORES = [
     indexes: [
       { name: 'produkId', keyPath: 'produkId', unique: false },
       { name: 'tanggal', keyPath: 'tanggal', unique: false },
-      { name: 'tipe', keyPath: 'tipe', unique: false }
+      { name: 'tipe', keyPath: 'tipe', unique: false },
+      { name: 'produkTanggal', keyPath: ['produkId', 'tanggal'], unique: false }
     ]
   },
   {
@@ -78,7 +82,25 @@ export const STORES = [
       { name: 'statusKirim', keyPath: 'statusKirim', unique: false },
       { name: 'tanggal', keyPath: 'tanggal', unique: false },
       { name: 'saleId', keyPath: 'saleId', unique: false },
-      { name: 'customerId', keyPath: 'customerId', unique: false }
+      { name: 'customerId', keyPath: 'customerId', unique: false },
+      { name: 'noOrder', keyPath: 'noOrder', unique: false }
+    ]
+  },
+  {
+    name: 'heldOrders',
+    keyPath: 'id',
+    indexes: [
+      { name: 'tanggal', keyPath: 'tanggal', unique: false }
+    ]
+  },
+  {
+    name: 'returns',
+    keyPath: 'id',
+    indexes: [
+      { name: 'tanggal', keyPath: 'tanggal', unique: false },
+      { name: 'shiftId', keyPath: 'shiftId', unique: false },
+      { name: 'saleId', keyPath: 'saleId', unique: false },
+      { name: 'noRetur', keyPath: 'noRetur', unique: false }
     ]
   },
   {

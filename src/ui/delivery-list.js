@@ -277,13 +277,18 @@ function matchesHeldSearch(order, q) {
   return hay.includes(q);
 }
 
-function renderListBody() {
+async function renderListBody() {
   const host = document.getElementById('dlv-list-body');
   const tabsHost = document.getElementById('dlv-filter-tabs');
   if (!host || !tabsHost) return;
 
   const allEntries = getAllEntries();
-  const heldOrders = listHeldOrders();
+  let heldOrders = [];
+  try {
+    heldOrders = await listHeldOrders();
+  } catch (err) {
+    console.warn('Gagal memuat hold order di delivery-list:', err);
+  }
   const counts = countByStatus(allEntries);
 
   const tabs = [
@@ -378,14 +383,32 @@ async function refreshData() {
   ]);
   cachedData = data;
   renderFeedback();
-  renderListBody();
+  await renderListBody();
 }
 
-function openPelunasanModal(order) {
+async function openPelunasanModal(order) {
   document.getElementById(DLV_MODAL_ID)?.remove();
 
+  const METHOD_LABELS = {
+    tunai: 'Tunai',
+    qris: 'QRIS',
+    transfer: 'Transfer',
+    kartu: 'Kartu'
+  };
+  let savedMethods = null;
+  try {
+    savedMethods = (await getByKey('meta', 'metodeBayarAktif'))?.value;
+  } catch {
+    savedMethods = null;
+  }
+  const rawActive = Array.isArray(savedMethods) && savedMethods.length > 0 ? savedMethods : ['tunai', 'qris'];
+  const activeMethods = rawActive.includes('tunai') ? rawActive : ['tunai', ...rawActive];
+  const orderedMethods = ['transfer', 'qris', 'kartu', 'tunai'].filter(m => activeMethods.includes(m));
+  if (orderedMethods.length === 0) orderedMethods.push('tunai');
+
   const totalTagihan = hitungTotalOrder(order);
-  let selectedMetode = 'transfer';
+  let selectedMetode = orderedMethods[0];
+  const gridCols = Math.min(orderedMethods.length, 4);
 
   const overlay = document.createElement('div');
   overlay.id = DLV_MODAL_ID;
@@ -410,14 +433,15 @@ function openPelunasanModal(order) {
 
         <div>
           <label style="margin-bottom:6px;">Metode Pembayaran</label>
-          <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:8px;">
-            <button type="button" data-pay-method="transfer" style="padding:10px 8px; border-radius:8px; font-size:13px; font-weight:700; cursor:pointer; border:1.5px solid var(--accent); background:var(--accent); color:#fff;">Transfer</button>
-            <button type="button" data-pay-method="qris" style="padding:10px 8px; border-radius:8px; font-size:13px; font-weight:700; cursor:pointer; border:1.5px solid var(--border); background:var(--surface); color:var(--text-soft);">QRIS</button>
-            <button type="button" data-pay-method="tunai" style="padding:10px 8px; border-radius:8px; font-size:13px; font-weight:700; cursor:pointer; border:1.5px solid var(--border); background:var(--surface); color:var(--text-soft);">Tunai</button>
+          <div style="display:grid; grid-template-columns:repeat(${gridCols}, 1fr); gap:8px;">
+            ${orderedMethods.map(m => {
+              const isActive = m === selectedMetode;
+              return `<button type="button" data-pay-method="${m}" style="padding:10px 8px; border-radius:8px; font-size:13px; font-weight:700; cursor:pointer; border:1.5px solid ${isActive ? 'var(--accent)' : 'var(--border)'}; background:${isActive ? 'var(--accent)' : 'var(--surface)'}; color:${isActive ? '#fff' : 'var(--text-soft)'};">${escapeHtml(METHOD_LABELS[m] || m)}</button>`;
+            }).join('')}
           </div>
         </div>
 
-        <div id="dlv-tunai-wrap" style="display:none; flex-direction:column; gap:8px;">
+        <div id="dlv-tunai-wrap" style="display:${selectedMetode === 'tunai' ? 'flex' : 'none'}; flex-direction:column; gap:8px;">
           <div>
             <label for="dlv-input-nominal">Nominal Tunai Diterima</label>
             <input type="text" inputmode="numeric" id="dlv-input-nominal" value="${totalTagihan.toLocaleString('id-ID')}" style="width:100%; text-align:right; font-size:18px; font-weight:700; border:2px solid var(--ok);">
@@ -715,7 +739,7 @@ export async function showDeliveryList() {
     const filterBtn = e.target.closest('[data-dlv-filter]');
     if (filterBtn) {
       activeFilter = filterBtn.dataset.dlvFilter;
-      renderListBody();
+      await renderListBody();
       return;
     }
 
@@ -734,10 +758,10 @@ export async function showDeliveryList() {
         }
         await window.resumeHeldOrder(id);
       } else if (action === 'delete-hold') {
-        deleteHeldOrder(id);
+        await deleteHeldOrder(id);
         inlineFeedback = { type: 'ok', text: 'Pesanan yang diparkir dihapus.' };
         renderFeedback();
-        renderListBody();
+        await renderListBody();
       } else if (action === 'edit-order') {
         if (typeof window.editPendingDeliveryOrder !== 'function') {
           inlineFeedback = { type: 'error', text: 'Fungsi edit order tidak tersedia.' };
@@ -787,7 +811,7 @@ export async function showDeliveryList() {
           renderFeedback();
           return;
         }
-        openPelunasanModal(order);
+        await openPelunasanModal(order);
       } else if (action === 'batal') {
         const order = (await getPendingDelivery(id)) || cachedData.pending.find(o => o.id === id);
         if (!order) {

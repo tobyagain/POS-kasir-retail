@@ -1,13 +1,102 @@
 // UI Produk — High-contrast table, multi-filter, live margin preview, dropzone CSV
-import { listProduk, buatProduk, updateProduk, nonaktifkanProduk } from '../services/productService.js';
-import { simpanBarangMasuk } from '../services/purchaseService.js';
-import { suggestNextNumericSku } from '../core/importProduk.js';
+import { listProduk, buatProduk, buatProdukBatch, updateProduk, nonaktifkanProduk } from '../services/productService.js';
+import { suggestNextNumericSku, SATUAN_VALID } from '../core/importProduk.js';
 import { normalizeWholesaleTiers, formatWholesaleSummary } from '../core/wholesale.js';
 import { bindNumericInput, readNumericInput } from './numeric-input.js';
 import { escapeHtml, formatRupiah, showToast } from './utils.js';
 
+function buildSatuanOptionsHtml(selected = 'pcs') {
+  const current = String(selected || 'pcs').trim() || 'pcs';
+  const options = SATUAN_VALID.includes(current.toLowerCase())
+    ? SATUAN_VALID
+    : [current, ...SATUAN_VALID];
+  return options.map(s => {
+    const isSel = s.toLowerCase() === current.toLowerCase() ? ' selected' : '';
+    return `<option value="${escapeHtml(s)}"${isSel}>${escapeHtml(s)}</option>`;
+  }).join('');
+}
+
+const PAGE_SIZE = 50;
 let produkList = [];
 let selectedRowIndex = -1;
+let currentPage = 1;
+let currentSearch = '';
+let currentKategori = '';
+let currentStokFilter = 'all';
+let searchTimer = null;
+
+function getFilteredProduk() {
+  const q = currentSearch.trim().toLowerCase();
+  return produkList.filter((p) => {
+    const matchText = !q || p.nama.toLowerCase().includes(q) || (p.barcode || '').toLowerCase().includes(q);
+    const matchCat = !currentKategori || (p.kategori || '').trim() === currentKategori;
+    const matchStok =
+      currentStokFilter === 'all' ||
+      (currentStokFilter === 'low' && p.stok <= p.stokMin) ||
+      (currentStokFilter === 'zero' && p.stok <= 0);
+    return matchText && matchCat && matchStok;
+  });
+}
+
+function renderProdukTablePage() {
+  const tbody = document.getElementById('produk-tbody');
+  const countEl = document.getElementById('produk-count');
+  const pagerEl = document.getElementById('produk-pagination');
+  if (!tbody) return;
+
+  const filtered = getFilteredProduk();
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  if (currentPage > totalPages) currentPage = totalPages;
+  if (currentPage < 1) currentPage = 1;
+  const start = (currentPage - 1) * PAGE_SIZE;
+  const pageItems = filtered.slice(start, start + PAGE_SIZE);
+
+  if (countEl) countEl.textContent = String(filtered.length);
+
+  if (pageItems.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="9" class="text-gray text-center" style="padding:2rem;">Tidak ada produk yang cocok</td></tr>';
+  } else {
+    tbody.innerHTML = pageItems.map((p, i) => `
+      <tr data-produk-row="${i}" data-produk-id="${escapeHtml(p.id)}" style="cursor:pointer;">
+        <td>${p.barcode ? `<span class="mono-code">${escapeHtml(p.barcode)}</span>` : '<span class="text-gray">-</span>'}</td>
+        <td style="font-weight:600; color:var(--text);">${escapeHtml(p.nama)}</td>
+        <td style="color:var(--text-soft);">${escapeHtml(p.kategori || '-')}</td>
+        <td style="color:var(--text-soft);">${escapeHtml(p.satuan)}</td>
+        <td class="text-right font-bold" style="color:var(--accent-text);">
+          ${formatRupiah(p.hargaJual)}
+          ${Array.isArray(p.hargaGrosir) && p.hargaGrosir.length > 0
+            ? `<span class="badge badge-info" style="margin-left:4px; font-size:10.5px; padding:2px 6px;" title="${escapeHtml(formatWholesaleSummary(p.hargaGrosir))}">Grosir</span>`
+            : ''}
+        </td>
+        <td class="text-right" style="color:var(--text-soft);">${formatRupiah(p.hpp)}</td>
+        <td class="text-right" style="color:var(--text-soft);">${p.hpp > 0 ? calcMarginPct(p.hargaJual, p.hpp) : '-'}</td>
+        <td class="text-right">
+          <span class="${p.stok <= p.stokMin ? 'badge badge-danger' : 'badge badge-success'}">
+            ${p.stok} ${escapeHtml(p.satuan)}
+          </span>
+        </td>
+        <td>
+          <div style="display:flex; gap:6px;">
+            <button class="secondary btn-sm" data-action-global="edit-produk" data-value="${escapeHtml(p.id)}">Edit</button>
+            <button class="secondary btn-danger btn-sm" data-action-global="hapus-produk" data-value="${escapeHtml(p.id)}">Hapus</button>
+          </div>
+        </td>
+      </tr>
+    `).join('');
+  }
+
+  if (pagerEl) {
+    const shownFrom = filtered.length === 0 ? 0 : start + 1;
+    const shownTo = Math.min(start + pageItems.length, filtered.length);
+    pagerEl.innerHTML = `
+      <span>Menampilkan ${shownFrom}–${shownTo} dari ${filtered.length} produk (Halaman ${currentPage}/${totalPages})</span>
+      <div class="pagination-controls">
+        <button type="button" class="secondary btn-sm" data-produk-page="prev" ${currentPage <= 1 ? 'disabled' : ''}>&larr; Sebelumnya</button>
+        <button type="button" class="secondary btn-sm" data-produk-page="next" ${currentPage >= totalPages ? 'disabled' : ''}>Berikutnya &rarr;</button>
+      </div>
+    `;
+  }
+}
 
 function bindProdukPanelDelegation() {
   const panel = document.querySelector('[data-panel="produk"]');
@@ -145,26 +234,26 @@ async function renderList() {
       </div>
 
       <div class="toolbar" style="flex-shrink:0;">
-        <input type="text" id="input-cari-produk" placeholder="Cari nama produk atau SKU / barcode…" style="flex:1; min-width:220px;">
+        <input type="text" id="input-cari-produk" value="${escapeHtml(currentSearch)}" placeholder="Cari nama produk atau SKU / barcode…" style="flex:1; min-width:220px;">
         <select id="produk-filter-kategori" style="min-width:160px;">
           <option value="">Semua Kategori</option>
-          ${categories.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('')}
+          ${categories.map(c => `<option value="${escapeHtml(c)}" ${currentKategori === c ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
         </select>
         <select id="produk-filter-stok" style="min-width:155px;">
-          <option value="all">Semua Status Stok</option>
-          <option value="low">Stok Menipis</option>
-          <option value="zero">Stok Kosong (<= 0)</option>
+          <option value="all" ${currentStokFilter === 'all' ? 'selected' : ''}>Semua Status Stok</option>
+          <option value="low" ${currentStokFilter === 'low' ? 'selected' : ''}>Stok Menipis</option>
+          <option value="zero" ${currentStokFilter === 'zero' ? 'selected' : ''}>Stok Kosong (&lt;= 0)</option>
         </select>
       </div>
 
-      <div class="page-scroll" id="produk-list-wrap">
+      <div class="page-scroll" id="produk-list-wrap" style="display:flex; flex-direction:column;">
         ${produkList.length === 0 ? `
           <div class="card text-center" style="padding:3rem; color:var(--text-soft);">
             <h3 style="color:var(--text-mute); margin-bottom:0.5rem;">Belum Ada Produk</h3>
             <p>Klik "Tambah Produk" atau "Import CSV" untuk mulai menambahkan barang jualan.</p>
           </div>
         ` : `
-          <div class="table-wrap" style="max-height:100%;">
+          <div class="table-wrap" style="flex:1; min-height:0;">
             <table>
               <thead>
                 <tr>
@@ -179,42 +268,16 @@ async function renderList() {
                   <th>Aksi</th>
                 </tr>
               </thead>
-              <tbody id="produk-tbody">
-                ${produkList.map((p, i) => `
-                  <tr data-produk-row="${i}" data-produk-id="${escapeHtml(p.id)}" style="cursor:pointer;">
-                    <td>${p.barcode ? `<span class="mono-code">${escapeHtml(p.barcode)}</span>` : '<span class="text-gray">-</span>'}</td>
-                    <td style="font-weight:600; color:var(--text);">${escapeHtml(p.nama)}</td>
-                    <td style="color:var(--text-soft);">${escapeHtml(p.kategori || '-')}</td>
-                    <td style="color:var(--text-soft);">${escapeHtml(p.satuan)}</td>
-                    <td class="text-right font-bold" style="color:var(--accent-text);">
-                      ${formatRupiah(p.hargaJual)}
-                      ${Array.isArray(p.hargaGrosir) && p.hargaGrosir.length > 0
-                        ? `<span class="badge badge-info" style="margin-left:4px; font-size:10.5px; padding:2px 6px;" title="${escapeHtml(formatWholesaleSummary(p.hargaGrosir))}">Grosir</span>`
-                        : ''}
-                    </td>
-                    <td class="text-right" style="color:var(--text-soft);">${formatRupiah(p.hpp)}</td>
-                    <td class="text-right" style="color:var(--text-soft);">${p.hpp > 0 ? calcMarginPct(p.hargaJual, p.hpp) : '-'}</td>
-                    <td class="text-right">
-                      <span class="${p.stok <= p.stokMin ? 'badge badge-danger' : 'badge badge-success'}">
-                        ${p.stok} ${escapeHtml(p.satuan)}
-                      </span>
-                    </td>
-                    <td>
-                      <div style="display:flex; gap:6px;">
-                        <button class="secondary btn-sm" data-action-global="edit-produk" data-value="${escapeHtml(p.id)}">Edit</button>
-                        <button class="secondary btn-danger btn-sm" data-action-global="hapus-produk" data-value="${escapeHtml(p.id)}">Hapus</button>
-                      </div>
-                    </td>
-                  </tr>
-                `).join('')}
-              </tbody>
+              <tbody id="produk-tbody"></tbody>
             </table>
           </div>
+          <div id="produk-pagination" class="pagination-bar"></div>
         `}
       </div>
     </div>
   `;
 
+  renderProdukTablePage();
   bindProdukListEvents();
 }
 
@@ -222,22 +285,35 @@ function bindProdukListEvents() {
   const input = document.getElementById('input-cari-produk');
   const catSelect = document.getElementById('produk-filter-kategori');
   const stokSelect = document.getElementById('produk-filter-stok');
+  const pagerEl = document.getElementById('produk-pagination');
   if (!input) return;
 
   selectedRowIndex = -1;
 
   const applyFilter = () => {
     selectedRowIndex = -1;
-    filterProdukRows(
-      input.value.trim().toLowerCase(),
-      catSelect?.value || '',
-      stokSelect?.value || 'all'
-    );
+    currentSearch = input.value;
+    currentKategori = catSelect?.value || '';
+    currentStokFilter = stokSelect?.value || 'all';
+    currentPage = 1;
+    renderProdukTablePage();
   };
 
-  input.addEventListener('input', applyFilter);
+  input.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(applyFilter, 120);
+  });
   catSelect?.addEventListener('change', applyFilter);
   stokSelect?.addEventListener('change', applyFilter);
+
+  pagerEl?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-produk-page]');
+    if (!btn) return;
+    if (btn.dataset.produkPage === 'prev' && currentPage > 1) currentPage--;
+    if (btn.dataset.produkPage === 'next') currentPage++;
+    selectedRowIndex = -1;
+    renderProdukTablePage();
+  });
 
   input.addEventListener('keydown', (e) => {
     const rows = visibleProdukRows();
@@ -245,11 +321,15 @@ function bindProdukListEvents() {
     else if (e.key === 'ArrowUp') { e.preventDefault(); moveRowSelection(rows, -1); }
     else if (e.key === 'Enter') {
       e.preventDefault();
-      const target = selectedRowIndex >= 0 && rows[selectedRowIndex] ? rows[selectedRowIndex] : rows[0];
+      clearTimeout(searchTimer);
+      applyFilter();
+      const updatedRows = visibleProdukRows();
+      const target = selectedRowIndex >= 0 && updatedRows[selectedRowIndex] ? updatedRows[selectedRowIndex] : updatedRows[0];
       if (target) window.editProduk(target.dataset.produkId);
     }
     else if (e.key === 'Escape') {
       e.preventDefault();
+      clearTimeout(searchTimer);
       input.value = '';
       applyFilter();
     }
@@ -263,8 +343,7 @@ function bindProdukListEvents() {
 }
 
 function visibleProdukRows() {
-  return Array.from(document.querySelectorAll('#produk-tbody [data-produk-row]'))
-    .filter(r => r.style.display !== 'none');
+  return Array.from(document.querySelectorAll('#produk-tbody [data-produk-row]'));
 }
 
 function moveRowSelection(rows, delta) {
@@ -274,23 +353,6 @@ function moveRowSelection(rows, delta) {
   const row = rows[selectedRowIndex];
   row.style.background = 'var(--accent-soft)';
   row.scrollIntoView({ block: 'nearest' });
-}
-
-function filterProdukRows(q, kategori, stokFilter) {
-  document.querySelectorAll('#produk-tbody [data-produk-row]').forEach((r) => {
-    const p = produkList.find(x => x.id === r.dataset.produkId);
-    if (!p) return;
-    const matchText = !q || p.nama.toLowerCase().includes(q) || (p.barcode || '').toLowerCase().includes(q);
-    const matchCat = !kategori || (p.kategori || '').trim() === kategori;
-    const matchStok =
-      stokFilter === 'all' ||
-      (stokFilter === 'low' && p.stok <= p.stokMin) ||
-      (stokFilter === 'zero' && p.stok <= 0);
-    r.style.display = matchText && matchCat && matchStok ? '' : 'none';
-  });
-  const count = visibleProdukRows().length;
-  const label = document.getElementById('produk-count');
-  if (label) label.textContent = count;
 }
 
 // ===== Import produk dari CSV =====
@@ -413,8 +475,8 @@ window.jalankanImportProduk = async () => {
   const barcodeAda = new Set(existing.filter(p => p.barcode).map(p => p.barcode));
   const byNama = new Map(existing.map(p => [p.nama.trim().toLowerCase(), p]));
 
-  let imported = 0, skuUpdated = 0, dupSkipped = 0, failed = 0;
-  const saldoAwalItems = [];
+  let skuUpdated = 0, dupSkipped = 0, failed = 0;
+  const toBatchCreate = [];
 
   for (const p of list) {
     const namaKey = p.nama.trim().toLowerCase();
@@ -441,49 +503,40 @@ window.jalankanImportProduk = async () => {
       continue;
     }
 
-    try {
-      const stokAwal = Number(p.stok || 0);
-      const hppAwal = Number(p.hpp || 0);
-      const created = await buatProduk({
-        barcode: p.barcode,
-        nama: p.nama,
-        kategori: p.kategori,
-        satuan: p.satuan,
-        hargaJual: p.hargaJual,
-        stokMin: p.stokMin,
-        hpp: stokAwal > 0 ? 0 : hppAwal
-      });
-      imported++;
-      if (p.barcode) barcodeAda.add(p.barcode);
-      byNama.set(namaKey, created);
-
-      if (stokAwal > 0) {
-        saldoAwalItems.push({
-          produkId: created.id,
-          nama: created.nama,
-          qty: stokAwal,
-          hargaBeli: hppAwal
-        });
-      }
-    } catch (err) {
-      failed++;
-      console.error('Import gagal:', p.nama, err);
-    }
+    toBatchCreate.push({
+      barcode: p.barcode,
+      nama: p.nama,
+      kategori: p.kategori,
+      satuan: p.satuan,
+      hargaJual: p.hargaJual,
+      stokMin: p.stokMin,
+      hpp: Number(p.hpp || 0),
+      stok: Number(p.stok || 0)
+    });
+    if (p.barcode) barcodeAda.add(p.barcode);
   }
 
+  let imported = 0;
   let saldoAwalCount = 0;
   let saldoAwalErr = '';
-  if (saldoAwalItems.length > 0) {
+  if (toBatchCreate.length > 0) {
     try {
-      await simpanBarangMasuk({
-        supplier: 'Saldo Awal (Import CSV)',
-        items: saldoAwalItems,
-        catatan: 'Import saldo awal produk'
-      });
-      saldoAwalCount = saldoAwalItems.length;
+      const batchRes = await buatProdukBatch(toBatchCreate);
+      imported = Number(batchRes.insertedCount || 0);
+      saldoAwalCount = Number(batchRes.saldoAwalCount || 0);
+      if (Array.isArray(batchRes.errors) && batchRes.errors.length > 0) {
+        const dupErrors = batchRes.errors.filter(e => /duplikat/i.test(String(e?.reason || '')));
+        const otherErrors = batchRes.errors.filter(e => !/duplikat/i.test(String(e?.reason || '')));
+        dupSkipped += dupErrors.length;
+        failed += otherErrors.length;
+        if (otherErrors.length > 0) {
+          saldoAwalErr = otherErrors.slice(0, 3).map(e => `${e.nama}: ${e.reason}`).join('; ');
+        }
+      }
     } catch (err) {
+      failed += toBatchCreate.length;
       saldoAwalErr = err.message;
-      console.error('Saldo awal gagal dicatat:', err);
+      console.error('Batch import gagal:', err);
     }
   }
 
@@ -494,11 +547,11 @@ window.jalankanImportProduk = async () => {
       <div style="font-size:14px;">
         ${imported} produk ditambahkan
         ${skuUpdated > 0 ? ` · ${skuUpdated} barcode/SKU dilengkapi` : ''}
-        ${saldoAwalCount > 0 ? ` · ${saldoAwalCount} produk diisi stok awal via Barang Masuk` : ''}
+        ${saldoAwalCount > 0 ? ` · ${saldoAwalCount} produk diisi stok awal (mutasi stok atomik)` : ''}
         ${dupSkipped > 0 ? ` · ${dupSkipped} duplikat di-skip` : ''}
         ${failed > 0 ? ` · <span class="text-red">${failed} gagal</span>` : ''}
       </div>
-      ${saldoAwalErr ? `<div class="text-red mt-1" style="font-size:12px;">Catatan saldo awal gagal: ${escapeHtml(saldoAwalErr)}</div>` : ''}
+      ${saldoAwalErr ? `<div class="text-red mt-1" style="font-size:12px;">Catatan import: ${escapeHtml(saldoAwalErr)}</div>` : ''}
       <button class="primary mt-2" data-action-produk="back-list">Lihat Daftar Produk</button>
     </div>
   `;
@@ -540,11 +593,7 @@ window.showFormTambahProduk = () => {
               <div>
                 <label>Satuan <span class="text-red">*</span></label>
                 <select name="satuan" required style="width:100%;">
-                  <option value="pcs">pcs</option>
-                  <option value="box">box</option>
-                  <option value="dus">dus</option>
-                  <option value="kg">kg</option>
-                  <option value="liter">liter</option>
+                  ${buildSatuanOptionsHtml('pcs')}
                 </select>
               </div>
               <div>
@@ -638,11 +687,7 @@ window.editProduk = async (produkId) => {
               <div>
                 <label>Satuan</label>
                 <select name="satuan" required style="width:100%;">
-                  <option value="pcs" ${produk.satuan === 'pcs' ? 'selected' : ''}>pcs</option>
-                  <option value="box" ${produk.satuan === 'box' ? 'selected' : ''}>box</option>
-                  <option value="dus" ${produk.satuan === 'dus' ? 'selected' : ''}>dus</option>
-                  <option value="kg" ${produk.satuan === 'kg' ? 'selected' : ''}>kg</option>
-                  <option value="liter" ${produk.satuan === 'liter' ? 'selected' : ''}>liter</option>
+                  ${buildSatuanOptionsHtml(produk.satuan)}
                 </select>
               </div>
               <div>

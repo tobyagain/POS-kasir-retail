@@ -1,5 +1,5 @@
 // Service Worker — cache offline
-const CACHE_NAME = 'pos-retail-v20261223-16';
+const CACHE_NAME = 'pos-retail-v1.2.0';
 
 // Detect base path (GitHub Pages = /repo-name/, localhost = /)
 const BASE = self.location.pathname.replace(/\/sw\.js$/, '/');
@@ -21,6 +21,7 @@ const ASSETS = [
   `${BASE}src/core/shift.js`,
   `${BASE}src/core/reports.js`,
   `${BASE}src/core/receipt.js`,
+  `${BASE}src/core/returns.js`,
   `${BASE}src/core/holdOrder.js`,
   `${BASE}src/services/productService.js`,
   `${BASE}src/services/purchaseService.js`,
@@ -32,6 +33,7 @@ const ASSETS = [
   `${BASE}src/services/cashflowService.js`,
   `${BASE}src/services/stockService.js`,
   `${BASE}src/services/reportService.js`,
+  `${BASE}src/services/returnService.js`,
   `${BASE}src/services/backupService.js`,
   `${BASE}src/services/printService.js`,
   `${BASE}src/services/desktopBridge.js`,
@@ -92,7 +94,10 @@ self.addEventListener('activate', (e) => {
 
 // Fetch — network-first no-store untuk JS/CSS/HTML agar pembaruan langsung aktif, cache-first aset statis
 self.addEventListener('fetch', (e) => {
+  if (e.request.method !== 'GET') return;
   const url = new URL(e.request.url);
+  if (url.origin !== self.location.origin) return;
+
   const isDynamic =
     e.request.mode === 'navigate' ||
     url.pathname.endsWith('.js') ||
@@ -108,13 +113,13 @@ self.addEventListener('fetch', (e) => {
           caches.open(CACHE_NAME).then((c) => c.put(e.request, copy));
         }
         return res;
-      }).catch(() => caches.match(e.request))
+      }).catch(() => caches.match(e.request, { ignoreSearch: true }))
     );
     return;
   }
 
   e.respondWith(
-    caches.match(e.request).then((cached) => {
+    caches.match(e.request, { ignoreSearch: true }).then((cached) => {
       return cached || fetch(e.request);
     })
   );

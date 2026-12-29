@@ -49,9 +49,17 @@ test('mapHeader: kolom wajib hilang -> null', () => {
   assert.equal(mapHeader(['nama']), null); // tanpa hargaJual
 });
 
-test('parseAngka: terima format ribuan Indonesia', () => {
+test('parseCSV: hormati delimiter ; meski nama mengandung koma', () => {
+  const rows = parseCSV('nama;harga\nBeras, Premium 5kg;75000');
+  assert.deepEqual(rows, [['nama', 'harga'], ['Beras, Premium 5kg', '75000']]);
+});
+
+test('parseAngka: terima format ribuan & desimal Indonesia tanpa kali 100', () => {
   assert.equal(parseAngka('15000'), 15000);
   assert.equal(parseAngka('15.000'), 15000);
+  assert.equal(parseAngka('15000,00'), 15000);
+  assert.equal(parseAngka('15.000,00'), 15000);
+  assert.equal(parseAngka('15,000.00'), 15000);
   assert.equal(parseAngka('Rp 15.000'), 15000);
   assert.equal(parseAngka(''), 0);
   assert.equal(parseAngka('abc'), 0);
@@ -78,10 +86,12 @@ test('rowToProduk: harga 0 -> error', () => {
   assert.match(error, /harga jual tidak valid/);
 });
 
-test('rowToProduk: satuan tidak dikenal -> fallback pcs', () => {
+test('rowToProduk: satuan retail baru (pack/lusin/renteng) diterima, satuan asing fallback pcs', () => {
   const colMap = { nama: 0, hargajual: 1, satuan: 2 };
-  const { produk } = rowToProduk(['Indomie', '3500', 'pack'], colMap, 2);
-  assert.equal(produk.satuan, 'pcs');
+  assert.equal(rowToProduk(['Indomie', '3500', 'pack'], colMap, 2).produk.satuan, 'pack');
+  assert.equal(rowToProduk(['Pulpen', '12000', 'lusin'], colMap, 2).produk.satuan, 'lusin');
+  assert.equal(rowToProduk(['Kopi', '10000', 'renteng'], colMap, 2).produk.satuan, 'renteng');
+  assert.equal(rowToProduk(['Beras', '50000', 'karung'], colMap, 2).produk.satuan, 'pcs');
 });
 
 test('parseImportProduk: template CSV menghasilkan 3 produk', () => {

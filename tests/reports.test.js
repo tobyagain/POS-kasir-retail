@@ -30,11 +30,17 @@ test('omzet per metode tidak menghitung kembalian sebagai omzet', () => {
   ]), { tunai: 7000 });
 });
 
-test('alokasi pembayaran netto menjaga total dan proporsi metode', () => {
+test('alokasi pembayaran netto memotong kembalian hanya dari komponen tunai', () => {
   assert.deepEqual(alokasiPembayaranNetto({ totalNetto: 10000, pembayaran: [
     { metode: 'tunai', jumlah: 7000 }, { metode: 'qris', jumlah: 5000 }
   ]}), [
-    { metode: 'tunai', jumlah: 5833 }, { metode: 'qris', jumlah: 4167 }
+    { metode: 'tunai', jumlah: 5000 }, { metode: 'qris', jumlah: 5000 }
+  ]);
+  // Kasus QRIS 60k + Tunai 50k pada tagihan 100k -> QRIS tetap 60k, Tunai 40k
+  assert.deepEqual(alokasiPembayaranNetto({ totalNetto: 100000, pembayaran: [
+    { metode: 'qris', jumlah: 60000 }, { metode: 'tunai', jumlah: 50000 }
+  ]}), [
+    { metode: 'qris', jumlah: 60000 }, { metode: 'tunai', jumlah: 40000 }
   ]);
 });
 test('laba kotor pakai snapshot & exclude void', () => {

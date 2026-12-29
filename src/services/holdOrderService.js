@@ -1,83 +1,184 @@
-// Service persistensi Hold / Parkir Pesanan di localStorage
+// Service persistensi Hold / Parkir Pesanan di IndexedDB (store `heldOrders`)
+// Dengan migrasi otomatis satu kali dari localStorage legacy (`pos_held_orders_v1`).
+import { getAll, transaction } from '../data/db.js';
 import {
+  MAX_HELD_ORDERS,
   validateHoldCandidate,
   createHeldOrder,
-  addHeldOrder,
-  removeHeldOrder
+  addHeldOrder
 } from '../core/holdOrder.js';
 
-const STORAGE_KEY = 'pos_held_orders_v1';
+const LEGACY_STORAGE_KEY = 'pos_held_orders_v1';
 
-function readList() {
+function sortOrdersDesc(list) {
+  return [...list].sort((a, b) => {
+    const dt = (Number(b?.tanggal) || 0) - (Number(a?.tanggal) || 0);
+    if (dt !== 0) return dt;
+    return (Number(b?.seq) || 0) - (Number(a?.seq) || 0);
+  });
+}
+
+let migrationPromise = null;
+
+async function runLegacyMigration(raw) {
+  let legacyOrders = [];
   try {
-    if (typeof localStorage === 'undefined') return [];
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter(o => o && typeof o === 'object' && o.id) : [];
-  } catch (err) {
-    console.warn('Gagal membaca pesanan parkir:', err);
-    return [];
+    if (Array.isArray(parsed)) {
+      legacyOrders = parsed.filter(o => o && typeof o === 'object' && o.id);
+    }
+  } catch (_) {
+    // JSON legacy korup — bersihkan agar tidak menghambat operasi berikutnya
+    try { localStorage.removeItem(LEGACY_STORAGE_KEY); } catch (_) {}
+    return;
   }
-}
 
-function writeList(list) {
+  if (legacyOrders.length > 0) {
+    await transaction(['heldOrders'], 'readwrite', (stores, tx) => {
+      const req = stores.heldOrders.getAll();
+      req.onerror = () => tx.abort();
+      req.onsuccess = () => {
+        const existing = Array.isArray(req.result) ? req.result : [];
+        const existingIds = new Set(existing.map(o => o.id));
+        const merged = sortOrdersDesc([
+          ...existing,
+          ...legacyOrders.filter(o => !existingIds.has(o.id))
+        ]).slice(0, MAX_HELD_ORDERS);
+        const keepIds = new Set(merged.map(o => o.id));
+
+        for (const o of existing) {
+          if (!keepIds.has(o.id)) stores.heldOrders.delete(o.id);
+        }
+        for (const o of merged) {
+          if (!existingIds.has(o.id)) stores.heldOrders.put(o);
+        }
+      };
+    });
+  }
+
   try {
-    if (typeof localStorage === 'undefined') return false;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.isArray(list) ? list : []));
-    return true;
-  } catch (err) {
-    console.warn('Gagal menyimpan pesanan parkir:', err);
-    return false;
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
+  } catch (_) {
+    // Abaikan jika localStorage read-only setelah migrasi sukses ke IDB
   }
 }
 
-export function listHeldOrders() {
-  return readList();
+async function migrateLegacyHeldOrdersIfNeeded() {
+  if (typeof localStorage === 'undefined') return;
+  if (migrationPromise) return migrationPromise;
+
+  let raw = null;
+  try {
+    raw = localStorage.getItem(LEGACY_STORAGE_KEY);
+  } catch (_) {
+    return;
+  }
+  if (raw === null) return;
+
+  migrationPromise = runLegacyMigration(raw).finally(() => {
+    migrationPromise = null;
+  });
+  return migrationPromise;
 }
 
-export function countHeldOrders() {
-  return readList().length;
+export async function listHeldOrders() {
+  await migrateLegacyHeldOrdersIfNeeded();
+  const rows = await getAll('heldOrders');
+  return sortOrdersDesc(Array.isArray(rows) ? rows : []);
 }
 
-export function saveHeldOrder({ items, diskonNota = 0, deliveryForm = null, kasir = '' } = {}) {
+export async function countHeldOrders() {
+  const list = await listHeldOrders();
+  return list.length;
+}
+
+export async function saveHeldOrder({ items, diskonNota = 0, deliveryForm = null, kasir = '' } = {}) {
   const check = validateHoldCandidate(items);
   if (!check.ok) {
     throw new Error('Keranjang kosong — tambahkan produk terlebih dahulu');
   }
 
-  const current = readList();
-  const maxSeq = current.reduce((max, o) => Math.max(max, Number(o?.seq) || 0), 0);
-  const order = createHeldOrder({
-    items,
-    diskonNota,
-    deliveryForm,
-    kasir,
-    now: Date.now(),
-    seq: maxSeq + 1
+  await migrateLegacyHeldOrdersIfNeeded();
+
+  let savedOrder = null;
+  await transaction(['heldOrders'], 'readwrite', (stores, tx) => {
+    const req = stores.heldOrders.getAll();
+    req.onerror = () => tx.abort();
+    req.onsuccess = () => {
+      const current = sortOrdersDesc(Array.isArray(req.result) ? req.result : []);
+      const maxSeq = current.reduce((max, o) => Math.max(max, Number(o?.seq) || 0), 0);
+      savedOrder = createHeldOrder({
+        items,
+        diskonNota,
+        deliveryForm,
+        kasir,
+        now: Date.now(),
+        seq: maxSeq + 1
+      });
+
+      const next = addHeldOrder(current, savedOrder);
+      const keepIds = new Set(next.map(o => o.id));
+
+      for (const old of current) {
+        if (!keepIds.has(old.id)) {
+          stores.heldOrders.delete(old.id);
+        }
+      }
+      stores.heldOrders.put(savedOrder);
+    };
   });
 
-  const next = addHeldOrder(current, order);
-  writeList(next);
-  return order;
+  return savedOrder;
 }
 
-export function takeHeldOrder(id) {
+export async function takeHeldOrder(id) {
   if (!id) return null;
-  const current = readList();
-  const found = current.find(o => o.id === id) || null;
-  if (!found) return null;
-  writeList(removeHeldOrder(current, id));
+  await migrateLegacyHeldOrdersIfNeeded();
+
+  let found = null;
+  await transaction(['heldOrders'], 'readwrite', (stores, tx) => {
+    const req = stores.heldOrders.get(id);
+    req.onerror = () => tx.abort();
+    req.onsuccess = () => {
+      found = req.result || null;
+      if (found) {
+        stores.heldOrders.delete(id);
+      }
+    };
+  });
+
   return found;
 }
 
-export function deleteHeldOrder(id) {
-  const current = readList();
-  const next = removeHeldOrder(current, id);
-  writeList(next);
-  return next;
+export async function deleteHeldOrder(id) {
+  await migrateLegacyHeldOrdersIfNeeded();
+
+  let remaining = [];
+  await transaction(['heldOrders'], 'readwrite', (stores, tx) => {
+    const loadAll = () => {
+      const listReq = stores.heldOrders.getAll();
+      listReq.onerror = () => tx.abort();
+      listReq.onsuccess = () => {
+        remaining = sortOrdersDesc(Array.isArray(listReq.result) ? listReq.result : []);
+      };
+    };
+
+    if (!id) {
+      loadAll();
+      return;
+    }
+
+    const delReq = stores.heldOrders.delete(id);
+    delReq.onerror = () => tx.abort();
+    delReq.onsuccess = () => loadAll();
+  });
+
+  return remaining;
 }
 
-export function clearHeldOrders() {
-  writeList([]);
+export async function clearHeldOrders() {
+  await migrateLegacyHeldOrdersIfNeeded();
+  await transaction(['heldOrders'], 'readwrite', (stores) => {
+    stores.heldOrders.clear();
+  });
 }

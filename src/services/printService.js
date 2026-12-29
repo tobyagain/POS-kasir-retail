@@ -128,7 +128,12 @@ function cetakViaBrowser(doc, width) {
   win.document.close();
 
   let closed = false;
+  let fallbackTimer = null;
   const safeClose = () => {
+    if (fallbackTimer) {
+      clearTimeout(fallbackTimer);
+      fallbackTimer = null;
+    }
     if (closed || win.closed) return;
     closed = true;
     try { win.close(); } catch (_) {}
@@ -142,13 +147,13 @@ function cetakViaBrowser(doc, width) {
     try { win.focus(); win.print(); } catch (_) {}
 
     // Strategy 1: onafterprint (Chrome/Edge/Firefox modern)
-    win.onafterprint = () => setTimeout(safeClose, 100);
+    win.onafterprint = () => setTimeout(safeClose, 150);
 
     // Strategy 2: matchMedia listener (fallback ketika onafterprint tidak ada/tidak fire)
     if (win.matchMedia) {
       const mediaQueryList = win.matchMedia('print');
       const handler = (mql) => {
-        if (!mql.matches) setTimeout(safeClose, 100);
+        if (!mql.matches) setTimeout(safeClose, 150);
       };
       if (mediaQueryList.addEventListener) {
         mediaQueryList.addEventListener('change', handler);
@@ -157,9 +162,8 @@ function cetakViaBrowser(doc, width) {
       }
     }
 
-    // Strategy 3: hard fallback — tutup paksa setelah 5 detik apapun yang terjadi.
-    // Cukup lama untuk user klik Print/Cancel, cukup pendek supaya popup tidak menggantung.
-    setTimeout(safeClose, 5000);
+    // Strategy 3: hard fallback longgar (60 detik) agar dialog print Windows tidak tertutup paksa saat memilih printer.
+    fallbackTimer = setTimeout(safeClose, 60000);
   };
 
   // Kalau dokumen sudah complete (load cepat), langsung trigger; kalau belum, tunggu onload

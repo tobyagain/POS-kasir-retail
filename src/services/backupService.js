@@ -85,7 +85,7 @@ function triggerJsonDownload(json, filename) {
 
 export async function performBackup({ label = '', preferFolder = true } = {}) {
   const backup = await exportDatabase();
-  const json = JSON.stringify(backup, null, 2);
+  const json = JSON.stringify(backup);
   const filename = buildBackupFilename(new Date(), label);
 
   if (preferFolder) {

@@ -1,6 +1,6 @@
 {
   "name": "pos-retail",
-  "version": "0.0.1",
+  "version": "1.2.0",
   "description": "POS retail UMKM — offline-first, satu device, IndexedDB. Lihat CLAUDE.md.",
   "type": "module",
   "private": true,

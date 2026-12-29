@@ -1,6 +1,23 @@
-// productSearch.js — pencarian multi-token & pengurutan produk (fungsi murni)
+// productSearch.js — pencarian multi-token, ekstraksi kategori, & pengurutan produk (fungsi murni)
 
 const MS_PER_DAY = 86400000;
+const ID_COLLATOR = new Intl.Collator('id', { sensitivity: 'base', numeric: true });
+
+/**
+ * Ekstrak daftar kategori unik non-kosong terurut alfabetis Bahasa Indonesia.
+ */
+export function extractCategories(products = []) {
+  if (!Array.isArray(products)) return [];
+  const seen = new Map();
+  for (const p of products) {
+    if (!p || p.aktif === false) continue;
+    const raw = String(p.kategori ?? '').trim();
+    if (!raw) continue;
+    const key = raw.toLowerCase();
+    if (!seen.has(key)) seen.set(key, raw);
+  }
+  return Array.from(seen.values()).sort((a, b) => ID_COLLATOR.compare(a, b));
+}
 
 /**
  * Cek apakah semua token query (dipisah spasi) cocok dengan nama, barcode, atau kategori produk.
@@ -45,19 +62,24 @@ export function computeTopProductCounts(sales = [], limitDays = 30, now = Date.n
  * 1. Exact match barcode
  * 2. Awalan nama produk (`startsWith`)
  * 3. Jika `sortMode === 'terlaris'`, jumlah terjual dari `salesCountMap` descending
- * 4. Alfabetis Bahasa Indonesia (`localeCompare('id')`)
+ * 4. Alfabetis Bahasa Indonesia (cached `ID_COLLATOR`)
  */
 export function filterAndSortProducts(
   produkList = [],
-  { query = '', hideZeroStock = false, sortMode = 'az', salesCountMap = null } = {}
+  { query = '', kategori = '', hideZeroStock = false, sortMode = 'az', salesCountMap = null } = {}
 ) {
   if (!Array.isArray(produkList)) return [];
 
   const fullQuery = String(query ?? '').trim().toLowerCase();
+  const catFilter = String(kategori ?? '').trim().toLowerCase();
+  const useCategoryFilter = Boolean(catFilter) && catFilter !== 'semua';
 
   const filtered = produkList.filter(p => {
     if (!p || p.aktif === false) return false;
     if (hideZeroStock && !(Number(p.stok) > 0)) return false;
+    if (useCategoryFilter && String(p.kategori ?? '').trim().toLowerCase() !== catFilter) {
+      return false;
+    }
     return matchProductTokens(p, fullQuery);
   });
 
@@ -78,7 +100,7 @@ export function filterAndSortProducts(
       if (aCount !== bCount) return bCount - aCount;
     }
 
-    return String(a.nama || '').localeCompare(String(b.nama || ''), 'id');
+    return ID_COLLATOR.compare(String(a.nama || ''), String(b.nama || ''));
   });
 
   return filtered;

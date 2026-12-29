@@ -1,9 +1,11 @@
 // UI Barang Masuk — Riwayat expandable detail nota & live preview HPP baru
-import { simpanBarangMasuk, listBarangMasuk } from '../services/purchaseService.js';
+import { simpanBarangMasuk, listBarangMasuk, koreksiBarangMasuk } from '../services/purchaseService.js';
 import { listProduk } from '../services/productService.js';
-import { hitungHppBaru } from '../core/hpp.js';
+import { hitungHppBaru, hitungKoreksiPembelian } from '../core/hpp.js';
 import { bindNumericInput, readNumericInput } from './numeric-input.js';
 import { escapeHtml, formatRupiah, formatTanggalPendek, showToast } from './utils.js';
+
+const KOREKSI_MODAL_ID = 'koreksi-bm-modal';
 
 let purchaseList = [];
 let produkOptions = [];
@@ -27,6 +29,9 @@ function bindBmPanelDelegation() {
         detailRow.style.display = open ? 'none' : '';
         btn.textContent = open ? 'Detail' : 'Tutup';
       }
+    }
+    if (btn.dataset.actionBm === 'koreksi') {
+      openKoreksiModal(btn.dataset.id);
     }
   });
 }
@@ -70,15 +75,26 @@ async function renderList() {
                 </tr>
               </thead>
               <tbody>
-                ${purchaseList.map(p => `
+                ${purchaseList.map(p => {
+                  const koreksiHist = Array.isArray(p.riwayatKoreksi) ? p.riwayatKoreksi : [];
+                  const lastKor = koreksiHist[koreksiHist.length - 1] || null;
+                  return `
                   <tr>
-                    <td><span class="badge badge-info">${escapeHtml(p.noNota)}</span></td>
+                    <td>
+                      <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                        <span class="badge badge-info">${escapeHtml(p.noNota)}</span>
+                        ${koreksiHist.length > 0 ? `<span class="badge badge-warning" title="Terakhir: ${escapeHtml(lastKor?.noKoreksi || '')}">Dikoreksi ${koreksiHist.length}x</span>` : ''}
+                      </div>
+                    </td>
                     <td style="color:var(--text-soft);">${formatTanggalPendek(p.tanggal)}</td>
                     <td style="font-weight:600; color:var(--text);">${escapeHtml(p.supplier)}</td>
                     <td class="text-right" style="color:var(--text-soft);">${p.items.length} item</td>
                     <td class="text-right font-bold" style="color:var(--ok);">${formatRupiah(p.total)}</td>
                     <td>
-                      <button class="secondary btn-sm" data-action-bm="toggle-detail" data-id="${escapeHtml(p.id)}">Detail</button>
+                      <div style="display:flex; gap:6px; white-space:nowrap;">
+                        <button class="secondary btn-sm" data-action-bm="toggle-detail" data-id="${escapeHtml(p.id)}">Detail</button>
+                        <button class="secondary btn-sm" data-action-bm="koreksi" data-id="${escapeHtml(p.id)}">Koreksi</button>
+                      </div>
                     </td>
                   </tr>
                   <tr data-bm-detail="${escapeHtml(p.id)}" style="display:none; background:var(--surface-2);">
@@ -106,9 +122,16 @@ async function renderList() {
                           </tbody>
                         </table>
                       </div>
+                      ${koreksiHist.length > 0 ? `
+                        <div style="margin-top:8px; font-size:12px; color:var(--text-soft);">
+                          <strong>Riwayat Koreksi:</strong>
+                          ${koreksiHist.map(k => `<span class="badge badge-warning" style="margin-left:4px;">${escapeHtml(k.noKoreksi)} (${formatTanggalPendek(k.tanggal)})${k.alasan ? ` - ${escapeHtml(k.alasan)}` : ''}</span>`).join('')}
+                        </div>
+                      ` : ''}
                     </td>
                   </tr>
-                `).join('')}
+                `;
+                }).join('')}
               </tbody>
             </table>
           </div>
@@ -196,14 +219,25 @@ window.showFormBarangMasuk = async () => {
   bindNumericInput(qtyInput);
   bindNumericInput(hargaInput);
 
+  const SEARCH_LIMIT = 50;
+  let searchDebounceTimer = null;
+
   const renderHasilCari = (query) => {
     const q = query.trim().toLowerCase();
-    const hasil = q
-      ? produkOptions.filter(p => p.nama.toLowerCase().includes(q) || (p.barcode || '').toLowerCase().includes(q)).slice(0, 8)
-      : [];
-    hasilCari.innerHTML = hasil.map(p =>
+    if (!q) {
+      hasilCari.innerHTML = '';
+      return;
+    }
+    const matches = produkOptions.filter(p =>
+      p.nama.toLowerCase().includes(q) || (p.barcode || '').toLowerCase().includes(q)
+    );
+    const shown = matches.slice(0, SEARCH_LIMIT);
+    const infoHtml = matches.length > SEARCH_LIMIT
+      ? `<div style="padding:6px 10px; font-size:11.5px; color:var(--text-mute); background:var(--surface-2); border:1px solid var(--border); border-top:none;">Menampilkan ${shown.length} dari ${matches.length} produk cocok — ketik lebih spesifik</div>`
+      : '';
+    hasilCari.innerHTML = shown.map(p =>
       `<button type="button" data-produk-id="${escapeHtml(p.id)}" style="display:block; width:100%; text-align:left; padding:8px 10px; border:1px solid var(--border); background:var(--surface); cursor:pointer; color:var(--text); font-size:13px;">${escapeHtml(p.nama)}${p.barcode ? ` — <span class="mono-code">${escapeHtml(p.barcode)}</span>` : ''}</button>`
-    ).join('');
+    ).join('') + infoHtml;
   };
 
   const updateHppPreview = () => {
@@ -226,10 +260,15 @@ window.showFormBarangMasuk = async () => {
     prevEl.innerHTML = `Estimasi setelah simpan: Stok <strong>${produk.stok} → ${stokBaru}</strong> · HPP <strong>${formatRupiah(produk.hpp)} → ${formatRupiah(hppBaru)}</strong>`;
   };
 
-  cariInput.addEventListener('input', () => renderHasilCari(cariInput.value));
+  cariInput.addEventListener('input', () => {
+    clearTimeout(searchDebounceTimer);
+    const val = cariInput.value;
+    searchDebounceTimer = setTimeout(() => renderHasilCari(val), 120);
+  });
   cariInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
+      clearTimeout(searchDebounceTimer);
       const q = cariInput.value.trim();
       const exact = produkOptions.find(p => p.barcode === q);
       if (exact) { pilihProduk(exact); return; }
@@ -240,6 +279,7 @@ window.showFormBarangMasuk = async () => {
     }
     if (e.key === 'Escape') {
       e.preventDefault();
+      clearTimeout(searchDebounceTimer);
       cariInput.value = '';
       hasilCari.innerHTML = '';
     }
@@ -404,5 +444,176 @@ window.simpanBarangMasuk = async () => {
     if (btn) btn.disabled = false;
   }
 };
+
+async function openKoreksiModal(purchaseId) {
+  document.getElementById(KOREKSI_MODAL_ID)?.remove();
+
+  const purchase = purchaseList.find(p => p.id === purchaseId);
+  if (!purchase) {
+    showToast('Nota barang masuk tidak ditemukan', 'error');
+    return;
+  }
+
+  const allProduk = await listProduk();
+  const produkMap = new Map(allProduk.map(p => [p.id, p]));
+  const items = Array.isArray(purchase.items) ? purchase.items : [];
+
+  const overlay = document.createElement('div');
+  overlay.id = KOREKSI_MODAL_ID;
+  overlay.className = 'pos-modal-backdrop';
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-labelledby', 'kbm-modal-title');
+
+  overlay.innerHTML = `
+    <div class="pos-modal" style="max-width:680px; width:100%;" data-modal-card>
+      <div class="pos-modal-head">
+        <div>
+          <h2 id="kbm-modal-title" class="pos-modal-title">Koreksi Barang Masuk: ${escapeHtml(purchase.noNota)}</h2>
+          <div class="pos-modal-subtitle">Supplier: ${escapeHtml(purchase.supplier)} &middot; Ubah Qty (0 untuk retur penuh) dan/atau Harga Beli. HPP &amp; stok dihitung ulang atomik.</div>
+        </div>
+        <button type="button" class="pos-modal-close" data-kbm-close aria-label="Tutup">&times;</button>
+      </div>
+      <div class="pos-modal-body" style="display:flex; flex-direction:column; gap:10px;">
+        <div id="kbm-error" class="inline-error" style="display:none;"></div>
+
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          ${items.map((it, idx) => {
+            const p = produkMap.get(it.produkId) || { stok: 0, hpp: 0 };
+            return `
+              <div class="ops-modal-item" data-kbm-row="${idx}" data-produk-id="${escapeHtml(it.produkId)}">
+                <div class="ops-modal-item-head">
+                  <div>
+                    <strong style="color:var(--text);">${escapeHtml(it.nama)}</strong>
+                    <div style="font-size:12px; color:var(--text-soft);">
+                      Awal: <span class="num">${it.qty}</span> &times; <span class="num">${formatRupiah(it.hargaBeli)}</span> &middot;
+                      Saat ini di master: Stok <span class="num">${p.stok}</span>, HPP <span class="num">${formatRupiah(p.hpp)}</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="ops-modal-item-grid">
+                  <div>
+                    <label style="font-size:11.5px;">Qty Baru (&ge; 0)</label>
+                    <input type="text" inputmode="numeric" data-kbm-qty="${idx}" class="num" value="${Number(it.qty).toLocaleString('id-ID')}" style="width:100%; padding:7px 9px; text-align:right; font-weight:700;">
+                  </div>
+                  <div>
+                    <label style="font-size:11.5px;">Harga Beli Baru (Rp)</label>
+                    <input type="text" inputmode="numeric" data-kbm-harga="${idx}" class="num" value="${Number(it.hargaBeli).toLocaleString('id-ID')}" style="width:100%; padding:7px 9px; text-align:right; font-weight:700;">
+                  </div>
+                </div>
+                <div class="ops-preview-diff" id="kbm-preview-${idx}">Tidak ada perubahan</div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        <div>
+          <label for="kbm-alasan">Alasan Koreksi / Retur Supplier</label>
+          <input type="text" id="kbm-alasan" placeholder="Mis. salah ketik harga beli / retur barang rusak ke supplier" style="width:100%;">
+        </div>
+      </div>
+      <div class="pos-modal-foot">
+        <div class="pos-modal-foot-left"></div>
+        <div class="pos-modal-foot-right">
+          <button type="button" class="secondary" data-kbm-close>Batal <span class="shortcut-hint">Esc</span></button>
+          <button type="button" class="primary" id="kbm-btn-submit">Simpan Koreksi</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+  const errEl = overlay.querySelector('#kbm-error');
+  const submitBtn = overlay.querySelector('#kbm-btn-submit');
+
+  overlay.querySelectorAll('[data-kbm-qty], [data-kbm-harga]').forEach(inp => bindNumericInput(inp));
+
+  const close = () => {
+    document.removeEventListener('keydown', onKeyDown, true);
+    overlay.remove();
+  };
+  const onKeyDown = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      close();
+    }
+  };
+  document.addEventListener('keydown', onKeyDown, true);
+
+  const updateRowPreview = (idx) => {
+    const it = items[idx];
+    const p = produkMap.get(it.produkId);
+    const qtyEl = overlay.querySelector(`[data-kbm-qty="${idx}"]`);
+    const hargaEl = overlay.querySelector(`[data-kbm-harga="${idx}"]`);
+    const prevEl = overlay.querySelector(`#kbm-preview-${idx}`);
+    if (!it || !p || !prevEl) return;
+
+    const qtyBaru = readNumericInput(qtyEl);
+    const hargaBeliBaru = readNumericInput(hargaEl);
+    if (!Number.isSafeInteger(qtyBaru) || qtyBaru < 0 || !Number.isSafeInteger(hargaBeliBaru) || hargaBeliBaru < 0) {
+      prevEl.textContent = 'Input tidak valid';
+      return;
+    }
+    if (qtyBaru === it.qty && hargaBeliBaru === it.hargaBeli) {
+      prevEl.textContent = 'Tidak ada perubahan';
+      return;
+    }
+    try {
+      const calc = hitungKoreksiPembelian({
+        stokSaatIni: p.stok,
+        hppSaatIni: p.hpp,
+        qtyLama: it.qty,
+        hargaBeliLama: it.hargaBeli,
+        qtyBaru,
+        hargaBeliBaru
+      });
+      prevEl.innerHTML =
+        `Stok: <strong>${p.stok} &rarr; ${calc.stokBaru}</strong> &middot; HPP: <strong>${formatRupiah(p.hpp)} &rarr; ${formatRupiah(calc.hppBaru)}</strong>` +
+        (calc.peringatanStokTerjual
+          ? `<div style="margin-top:4px; color:var(--warn-text); font-weight:700;">Peringatan: sebagian barang dari nota ini sudah terjual (stok saat ini ${p.stok} &lt; qty awal ${it.qty}). Periksa kembali HPP hasil koreksi.</div>`
+          : '');
+    } catch (err) {
+      prevEl.textContent = err.message;
+    }
+  };
+
+  overlay.addEventListener('input', (e) => {
+    const row = e.target.closest('[data-kbm-row]');
+    if (row) updateRowPreview(Number(row.dataset.kbmRow));
+  });
+
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay || e.target.closest('[data-kbm-close]')) close();
+  });
+
+  submitBtn?.addEventListener('click', async () => {
+    errEl.style.display = 'none';
+    const nextItems = [];
+    for (let idx = 0; idx < items.length; idx++) {
+      const it = items[idx];
+      const qtyBaru = readNumericInput(overlay.querySelector(`[data-kbm-qty="${idx}"]`));
+      const hargaBeliBaru = readNumericInput(overlay.querySelector(`[data-kbm-harga="${idx}"]`));
+      if (!Number.isSafeInteger(qtyBaru) || qtyBaru < 0 || !Number.isSafeInteger(hargaBeliBaru) || hargaBeliBaru < 0) {
+        errEl.textContent = `Qty/Harga pada item "${it.nama}" tidak valid.`;
+        errEl.style.display = 'block';
+        return;
+      }
+      nextItems.push({ itemIndex: idx, produkId: it.produkId, qty: qtyBaru, hargaBeli: hargaBeliBaru });
+    }
+    const alasan = overlay.querySelector('#kbm-alasan')?.value.trim() || 'Koreksi barang masuk';
+    submitBtn.disabled = true;
+    try {
+      const res = await koreksiBarangMasuk({ purchaseId: purchase.id, items: nextItems, alasan });
+      close();
+      showToast(`Koreksi ${res.noKoreksi} tersimpan — stok & HPP diperbarui`, 'success');
+      await initBarangMasukUI();
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.style.display = 'block';
+      submitBtn.disabled = false;
+    }
+  });
+}
 
 window.initBarangMasukUI = initBarangMasukUI;

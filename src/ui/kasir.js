@@ -5,8 +5,8 @@ import { getShiftTerbuka } from '../services/shiftService.js';
 import { cetakStruk } from '../services/printService.js';
 import { buatPendingDelivery, countPendingDelivery, updatePendingDelivery, getPendingDelivery, lunasiPendingDelivery } from '../services/deliveryOrderService.js';
 import { listPenjualan } from '../services/saleService.js';
-import { resolveHargaProduk } from '../core/wholesale.js';
-import { filterAndSortProducts, computeTopProductCounts } from '../core/productSearch.js';
+import { resolveHargaProduk, getNextWholesaleTier } from '../core/wholesale.js';
+import { filterAndSortProducts, computeTopProductCounts, extractCategories } from '../core/productSearch.js';
 import {
   listHeldOrders,
   countHeldOrders,
@@ -16,7 +16,7 @@ import {
 import { getByKey } from '../data/db.js';
 import { bindNumericInput, readNumericInput } from './numeric-input.js';
 import { registerShortcut, focusElement } from './keyboardShortcuts.js';
-import { hitungTotalTagihan, validateDeliveryInput } from '../core/checkout.js';
+import { hitungTotalTagihan, validateDeliveryInput, hitungDiskonNota } from '../core/checkout.js';
 import { openCustomerDeliveryModal } from './customer-delivery-modal.js';
 import { openCheckoutModal, openTransactionDoneModal } from './checkout-modal.js';
 import { openItemEditModal } from './item-edit-modal.js';
@@ -113,10 +113,19 @@ let hideZeroStock = (() => {
 let catalogView = readCatalogViewPref(); // 'grid' | 'list'
 let catalogSortMode = readCatalogSortPref(); // 'az' | 'terlaris'
 let topProductCounts = new Map();
+let topProductCountsLoaded = false;
 let cartSide = readCartSidePref(); // 'left' (default ala OlseraPOS V2) | 'right'
 let editingPendingOrder = null; // { id, noOrder } | null
 let lastFlashedProdukId = null;
 let flashClearTimer = null;
+let kasirMode = 'sell'; // 'sell' | 'check'
+let priceCheckProduk = null;
+let selectedKategori = 'Semua';
+let catalogLimit = 120;
+let searchDebounceTimer = null;
+let scannerBurstBound = false;
+let scannerBuffer = '';
+let scannerLastKeyTime = 0;
 
 // State Delivery (otomatis aktif saat pelanggan + alamat atau ongkir > 0 diisi)
 let deliveryForm = createEmptyDeliveryForm();
@@ -176,7 +185,9 @@ export async function initKasirUI() {
 
   produkList = await listProduk({ aktif: true });
   await loadMetodeBayarAktif();
-  loadTopProductCountsAsync();
+  if (catalogSortMode === 'terlaris' && !topProductCountsLoaded) {
+    loadTopProductCountsAsync();
+  }
 
   if (kasirRendered && document.getElementById('input-search-produk')) {
     cartSide = readCartSidePref();
@@ -190,6 +201,9 @@ export async function initKasirUI() {
     syncCatalogViewUI();
     syncSortUI();
     syncStockFilterUI();
+    syncKasirModeUI();
+    renderCategoryStrip();
+    renderPriceCheckCard();
     renderProdukGrid(document.getElementById('input-search-produk')?.value.trim() || '');
     renderKeranjang();
     refreshDeliveryBadge();
@@ -205,14 +219,17 @@ export async function initKasirUI() {
   }
 
   initKasirShortcuts();
+  initGlobalBarcodeScannerListener();
 }
 
 function loadTopProductCountsAsync() {
+  if (topProductCountsLoaded) return;
   const now = Date.now();
   const dariTanggal = now - 30 * 86400000;
   listPenjualan({ dariTanggal, sampaiTanggal: now, includeVoid: false })
     .then((sales) => {
       topProductCounts = computeTopProductCounts(sales, 30, now);
+      topProductCountsLoaded = true;
       if (catalogSortMode === 'terlaris' && document.getElementById('produk-grid')) {
         const q = document.getElementById('input-search-produk')?.value.trim() || '';
         renderProdukGrid(q);
@@ -242,6 +259,62 @@ function bindKasirPanelDelegation() {
     if (action === 'open-diskon') openDiskonNotaModal();
     if (action === 'preview-invoice') previewDraftInvoice();
     if (action === 'open-checkout') openCheckout();
+    if (action === 'exact-cash') {
+      if (isDeliveryActive()) {
+        showToast('Uang Pas instan hanya tersedia untuk pesanan tanpa delivery', 'info');
+        return;
+      }
+      bayarTunaiUangPasInstan();
+    }
+    if (action === 'set-kasir-mode') {
+      kasirMode = btn.dataset.mode === 'check' ? 'check' : 'sell';
+      if (kasirMode !== 'check') priceCheckProduk = null;
+      syncKasirModeUI();
+      renderPriceCheckCard();
+      focusElement('#input-search-produk');
+    }
+    if (action === 'price-check-add') {
+      const p = produkList.find(x => x.id === btn.dataset.produkId) || priceCheckProduk;
+      if (p) {
+        tambahKeKeranjang(p);
+        showToast(`Ditambahkan: ${p.nama}`, 'success');
+      }
+      priceCheckProduk = null;
+      renderPriceCheckCard();
+      focusElement('#input-search-produk');
+    }
+    if (action === 'price-check-close') {
+      priceCheckProduk = null;
+      renderPriceCheckCard();
+      focusElement('#input-search-produk');
+    }
+    if (action === 'select-kategori') {
+      selectedKategori = btn.dataset.kategori || 'Semua';
+      catalogLimit = catalogView === 'list' ? 150 : 120;
+      selectedResultIndex = -1;
+      renderCategoryStrip();
+      const q = document.getElementById('input-search-produk')?.value.trim() || '';
+      renderProdukGrid(q);
+    }
+    if (action === 'load-more-catalog') {
+      catalogLimit += catalogView === 'list' ? 150 : 120;
+      const q = document.getElementById('input-search-produk')?.value.trim() || '';
+      renderProdukGrid(q);
+    }
+    if (action === 'apply-nudge') {
+      const targetQty = Number(btn.dataset.targetQty);
+      const it = keranjang[index];
+      if (it && Number.isSafeInteger(targetQty) && targetQty > it.qty) {
+        it.qty = targetQty;
+        it.hargaManual = false;
+        const produk = produkList.find(p => p.id === it.produkId);
+        applyWholesalePrice(it, produk);
+        recalcCartItem(it);
+        triggerCartFlash(it.produkId);
+        renderKeranjang();
+        focusElement('#input-search-produk');
+      }
+    }
     if (action === 'hold-or-list') handleHoldOrList();
     if (action === 'open-hold-list') openHoldList();
     if (action === 'reset-keranjang') resetKeranjang();
@@ -256,6 +329,9 @@ function bindKasirPanelDelegation() {
       saveCatalogSortPref(catalogSortMode);
       selectedResultIndex = -1;
       syncSortUI();
+      if (catalogSortMode === 'terlaris' && !topProductCountsLoaded) {
+        loadTopProductCountsAsync();
+      }
       const q = document.getElementById('input-search-produk')?.value.trim() || '';
       renderProdukGrid(q);
     }
@@ -266,6 +342,7 @@ function bindKasirPanelDelegation() {
       } catch {
         // Abaikan jika storage dibatasi
       }
+      catalogLimit = catalogView === 'list' ? 150 : 120;
       selectedResultIndex = -1;
       syncStockFilterUI();
       const q = document.getElementById('input-search-produk')?.value.trim() || '';
@@ -276,7 +353,13 @@ function bindKasirPanelDelegation() {
     }
     if (action === 'produk-row') {
       const produk = produkList.find(p => p.id === btn.dataset.produkId);
-      if (produk) tambahKeKeranjangDanRefocus(produk);
+      if (!produk) return;
+      if (kasirMode === 'check') {
+        priceCheckProduk = produk;
+        renderPriceCheckCard();
+      } else {
+        tambahKeKeranjangDanRefocus(produk);
+      }
     }
   });
 }
@@ -458,22 +541,28 @@ async function renderKasir() {
               </button>
             </div>
 
-            <button type="button" class="kasir-circle-action kasir-circle-action--danger" data-action="reset-keranjang" title="Void / Buang Keranjang (tanpa parkir)">
+            <button type="button" class="kasir-circle-action kasir-circle-action--danger" data-action="reset-keranjang" title="Kosongkan Keranjang (Batal)">
               <span class="kasir-circle-icon kasir-circle-icon--danger">
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <line x1="18" y1="6" x2="6" y2="18"></line>
                   <line x1="6" y1="6" x2="18" y2="18"></line>
                 </svg>
               </span>
-              <span class="kasir-circle-label">Void</span>
+              <span class="kasir-circle-label">Batal</span>
             </button>
           </div>
 
-          <!-- 5. Tombol BAYAR HIJAU RAKSASA -->
-          <button type="button" data-action="open-checkout" id="btn-checkout" class="kasir-btn-pay-olsera" title="Lakukan Pembayaran (Ctrl+Z / F9 / F12)">
-            <span id="label-total" class="num kasir-btn-pay-amount">Rp 0</span>
-            <span class="kasir-btn-pay-hint">BAYAR &middot; Ctrl+Z / F12</span>
-          </button>
+          <!-- 5. Tombol BAYAR HIJAU RAKSASA + Uang Pas Instan -->
+          <div class="kasir-pay-row">
+            <button type="button" data-action="open-checkout" id="btn-checkout" class="kasir-btn-pay-olsera" title="Lakukan Pembayaran (Ctrl+Z / F9 / F12)">
+              <span id="label-total" class="num kasir-btn-pay-amount">Rp 0</span>
+              <span class="kasir-btn-pay-hint">BAYAR &middot; F12 / Ctrl+Z</span>
+            </button>
+            <button type="button" data-action="exact-cash" id="btn-exact-cash" class="kasir-btn-exact-cash" title="Tunai Uang Pas Instan (Shift+F8)">
+              <span>Uang Pas</span>
+              <span class="kasir-btn-exact-hint">Shift+F8</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -528,6 +617,16 @@ async function renderKasir() {
               ${catalogSortMode === 'terlaris' ? 'Terlaris' : 'A-Z'}
             </button>
 
+            <span class="kasir-scanner-pill" title="Scanner USB HID aktif otomatis saat layar Kasir terbuka">
+              <span class="kasir-scanner-dot" aria-hidden="true"></span>
+              <span>Scanner Siap</span>
+            </span>
+
+            <div class="kasir-mode-toggle" role="group" aria-label="Mode kasir">
+              <button type="button" id="btn-mode-sell" class="kasir-mode-btn ${kasirMode === 'sell' ? 'active' : ''}" data-action="set-kasir-mode" data-mode="sell">Mode Jual</button>
+              <button type="button" id="btn-mode-check" class="kasir-mode-btn ${kasirMode === 'check' ? 'active' : ''}" data-action="set-kasir-mode" data-mode="check">Cek Harga</button>
+            </div>
+
             <button
               type="button"
               id="btn-toggle-zero-stock"
@@ -542,10 +641,19 @@ async function renderKasir() {
             </button>
           </div>
 
+          <!-- Hasil Cek Harga (hanya tampil saat Mode Cek Harga aktif dan produk dipilih/discan) -->
+          <div id="kasir-price-check-host"></div>
+
           <!-- Area Produk (scrollable, latar netral/aksen lembut) -->
           <div id="produk-panel" class="kasir-olsera-produk-area" tabindex="-1" aria-label="Daftar produk">
             <div id="produk-grid" class="${catalogView === 'list' ? 'produk-list-wrap' : 'produk-grid produk-grid--olsera'}"></div>
           </div>
+
+          <!-- Footer info jumlah & tombol Muat Lebih Banyak -->
+          <div id="kasir-catalog-footer" class="kasir-catalog-footer" style="display:none;"></div>
+
+          <!-- Strip Filter Kategori di bawah -->
+          <div id="kasir-cat-strip" class="kasir-cat-strip" role="tablist" aria-label="Filter kategori produk"></div>
         </div>
       </div>
     </div>
@@ -558,9 +666,161 @@ async function renderKasir() {
   syncCatalogViewUI();
   syncSortUI();
   syncStockFilterUI();
+  syncKasirModeUI();
+  renderCategoryStrip();
+  renderPriceCheckCard();
   renderProdukGrid();
   renderKeranjang();
   refreshDeliveryBadge();
+}
+
+function syncKasirModeUI() {
+  const btnSell = document.getElementById('btn-mode-sell');
+  const btnCheck = document.getElementById('btn-mode-check');
+  if (btnSell) btnSell.classList.toggle('active', kasirMode === 'sell');
+  if (btnCheck) btnCheck.classList.toggle('active', kasirMode === 'check');
+}
+
+function renderCategoryStrip() {
+  const strip = document.getElementById('kasir-cat-strip');
+  if (!strip) return;
+  const cats = extractCategories(produkList);
+  if (selectedKategori !== 'Semua' && !cats.some(c => c.toLowerCase() === selectedKategori.toLowerCase())) {
+    selectedKategori = 'Semua';
+  }
+  const allCats = ['Semua', ...cats];
+  strip.innerHTML = allCats.map(cat => {
+    const isActive = cat.toLowerCase() === selectedKategori.toLowerCase();
+    return `<button type="button" class="kasir-cat-chip ${isActive ? 'active' : ''}" data-action="select-kategori" data-kategori="${escapeHtml(cat)}">${escapeHtml(cat)}</button>`;
+  }).join('');
+}
+
+function renderPriceCheckCard() {
+  const host = document.getElementById('kasir-price-check-host');
+  if (!host) return;
+  if (kasirMode !== 'check' || !priceCheckProduk) {
+    host.innerHTML = '';
+    return;
+  }
+  const p = priceCheckProduk;
+  const tiers = Array.isArray(p.hargaGrosir) ? p.hargaGrosir : [];
+  const stokVal = Number(p.stok || 0);
+  const stokBadgeCls = stokVal <= 0 ? 'badge-danger' : stokVal <= (p.stokMin || 5) ? 'badge-warning' : 'badge-success';
+
+  host.innerHTML = `
+    <div class="kasir-price-check-card" aria-live="polite">
+      <div class="kpc-head">
+        <div>
+          <span class="kpc-badge">Hasil Cek Harga</span>
+          <div class="kpc-name">${escapeHtml(p.nama)}</div>
+          <div class="kpc-meta">
+            ${p.barcode ? `SKU/Barcode: <strong class="mono-code">${escapeHtml(p.barcode)}</strong> &middot; ` : ''}
+            Kategori: ${escapeHtml(p.kategori || '-')} &middot;
+            Stok: <span class="badge ${stokBadgeCls}">${stokVal} ${escapeHtml(p.satuan || 'pcs')}</span>
+          </div>
+        </div>
+        <button type="button" class="secondary btn-sm" data-action="price-check-close">Tutup</button>
+      </div>
+      <div class="kpc-price-row">
+        <span style="font-size:13px; color:var(--text-soft); font-weight:600;">Harga Ecer</span>
+        <span class="kpc-price-main num">${formatRupiah(p.hargaJual)}</span>
+      </div>
+      ${tiers.length > 0 ? `
+        <div class="kpc-tiers">
+          ${tiers.map(t => `<span class="kpc-tier-pill num">&ge; ${t.minQty} ${escapeHtml(p.satuan || 'pcs')}: ${formatRupiah(t.harga)}</span>`).join('')}
+        </div>
+      ` : '<div style="font-size:12px; color:var(--text-mute);">Tidak ada tingkat harga grosir.</div>'}
+      <div class="kpc-actions">
+        <button type="button" class="primary btn-sm" data-action="price-check-add" data-produk-id="${escapeHtml(p.id)}">+ Tambah ke Keranjang</button>
+      </div>
+    </div>
+  `;
+}
+
+async function handleBarcodeOrSearchEnter(query) {
+  const q = String(query || '').trim();
+  if (!q) return;
+
+  const byBarcode = await cariByBarcode(q);
+  if (byBarcode) {
+    if (kasirMode === 'check') {
+      priceCheckProduk = byBarcode;
+      renderPriceCheckCard();
+      const inputSearch = document.getElementById('input-search-produk');
+      if (inputSearch) { inputSearch.value = ''; inputSearch.focus(); }
+      return;
+    }
+    tambahKeKeranjangDanRefocus(byBarcode);
+    return;
+  }
+
+  const byNama = filterAndSortProducts(produkList, {
+    query: q,
+    kategori: selectedKategori,
+    hideZeroStock: false,
+    sortMode: catalogSortMode,
+    salesCountMap: topProductCounts
+  })[0];
+  if (byNama) {
+    if (kasirMode === 'check') {
+      priceCheckProduk = byNama;
+      renderPriceCheckCard();
+      const inputSearch = document.getElementById('input-search-produk');
+      if (inputSearch) { inputSearch.value = ''; inputSearch.focus(); }
+      return;
+    }
+    tambahKeKeranjangDanRefocus(byNama);
+    return;
+  }
+
+  showInlineError(`Produk tidak ditemukan: ${q}`, 'search');
+}
+
+function initGlobalBarcodeScannerListener() {
+  if (scannerBurstBound) return;
+  scannerBurstBound = true;
+
+  document.addEventListener('keydown', (e) => {
+    const activeTab = document.querySelector('.tab-btn.active')?.dataset.tab;
+    if (activeTab !== 'kasir' || isAnyModalOpen() || !document.getElementById('kasir-root')) return;
+    const tag = e.target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+
+    const now = Date.now();
+    const gap = now - scannerLastKeyTime;
+    scannerLastKeyTime = now;
+
+    if (e.key === 'Enter') {
+      if (scannerBuffer.length >= 3 && gap < 120) {
+        const scanned = scannerBuffer;
+        scannerBuffer = '';
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        handleBarcodeOrSearchEnter(scanned);
+      } else {
+        // Cegah Enter liar menekan tombol destruktif Batal saat fokus tersangkut di sana
+        if (e.target?.dataset?.action === 'reset-keranjang') {
+          e.preventDefault();
+        }
+        scannerBuffer = '';
+      }
+      return;
+    }
+
+    if (e.key.length === 1) {
+      if (gap > 50) {
+        scannerBuffer = e.key;
+      } else {
+        scannerBuffer += e.key;
+        // Cegah shortcut tunggal (-, +, /, ?, =) terpanggil di tengah burst scan barcode
+        if (scannerBuffer.length >= 2) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+        }
+      }
+    }
+  }, true);
 }
 
 function syncSortUI() {
@@ -609,7 +869,12 @@ function bindKasirInputs() {
 
   inputSearch.addEventListener('input', () => {
     selectedResultIndex = -1;
-    renderProdukGrid(inputSearch.value.trim());
+    clearTimeout(searchDebounceTimer);
+    const val = inputSearch.value.trim();
+    searchDebounceTimer = setTimeout(() => {
+      catalogLimit = catalogView === 'list' ? 150 : 120;
+      renderProdukGrid(val);
+    }, 120);
   });
 
   inputSearch.addEventListener('keydown', async (e) => {
@@ -627,33 +892,35 @@ function bindKasirInputs() {
     }
     if (e.key === 'Escape') {
       e.preventDefault();
+      clearTimeout(searchDebounceTimer);
       inputSearch.value = '';
       selectedResultIndex = -1;
+      catalogLimit = catalogView === 'list' ? 150 : 120;
       renderProdukGrid();
       return;
     }
     if (e.key !== 'Enter' || !query) return;
 
     e.preventDefault();
+    clearTimeout(searchDebounceTimer);
 
     const rows = currentResultRows();
     if (selectedResultIndex >= 0 && rows[selectedResultIndex]) {
       const produk = produkList.find(p => p.id === rows[selectedResultIndex].dataset.produkId);
-      if (produk) { tambahKeKeranjangDanRefocus(produk); return; }
+      if (produk) {
+        if (kasirMode === 'check') {
+          priceCheckProduk = produk;
+          renderPriceCheckCard();
+          inputSearch.value = '';
+          inputSearch.focus();
+        } else {
+          tambahKeKeranjangDanRefocus(produk);
+        }
+        return;
+      }
     }
 
-    const byBarcode = await cariByBarcode(query);
-    if (byBarcode) { tambahKeKeranjangDanRefocus(byBarcode); return; }
-
-    const byNama = filterAndSortProducts(produkList, {
-      query,
-      hideZeroStock: false,
-      sortMode: catalogSortMode,
-      salesCountMap: topProductCounts
-    })[0];
-    if (byNama) { tambahKeKeranjangDanRefocus(byNama); return; }
-
-    showInlineError('Produk tidak ditemukan', 'search');
+    await handleBarcodeOrSearchEnter(query);
   });
 
   // Navigasi keyboard di Daftar Item Pesanan (fokus lewat F1)
@@ -715,7 +982,13 @@ function bindKasirInputs() {
         const idx = selectedResultIndex >= 0 ? selectedResultIndex : 0;
         const target = rows[idx];
         const produk = target ? produkList.find(p => p.id === target.dataset.produkId) : null;
-        if (produk) tambahKeKeranjangDanRefocus(produk);
+        if (!produk) return;
+        if (kasirMode === 'check') {
+          priceCheckProduk = produk;
+          renderPriceCheckCard();
+        } else {
+          tambahKeKeranjangDanRefocus(produk);
+        }
       } else if (e.key === 'Escape') {
         e.preventDefault();
         selectedResultIndex = -1;
@@ -868,6 +1141,7 @@ function openDiskonNotaModal() {
 
   const subtotal = keranjang.reduce((sum, it) => sum + it.subtotal, 0);
   const current = diskonNota > 0 ? diskonNota : 0;
+  let diskonMode = 'rp'; // 'rp' | 'pct'
 
   const overlay = document.createElement('div');
   overlay.id = DISKON_MODAL_ID;
@@ -881,20 +1155,30 @@ function openDiskonNotaModal() {
       <div class="pos-modal-head">
         <div>
           <h2 id="dm-title" class="pos-modal-title">Diskon Pesanan</h2>
-          <div class="pos-modal-subtitle">Potongan harga untuk seluruh nota (Rp).</div>
+          <div class="pos-modal-subtitle">Potongan harga untuk seluruh nota (Rp atau %).</div>
         </div>
         <button type="button" class="pos-modal-close" data-dm-close aria-label="Tutup">&times;</button>
       </div>
       <div class="pos-modal-body" style="display:flex; flex-direction:column; gap:12px;">
         <div id="dm-error" class="inline-error" style="display:none;"></div>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <label for="dm-diskon-input" id="dm-diskon-label" style="margin:0;">Diskon Nota (Rp)</label>
+          <div class="dm-mode-toggle" role="group" aria-label="Satuan diskon">
+            <button type="button" class="dm-mode-btn active" data-dm-mode="rp">Rp</button>
+            <button type="button" class="dm-mode-btn" data-dm-mode="pct">%</button>
+          </div>
+        </div>
         <div class="iem-field">
-          <label for="dm-diskon-input">Diskon Nota (Rp)</label>
           <input type="text" inputmode="numeric" id="dm-diskon-input" class="num iem-input" style="font-size:20px; padding:10px 12px;" value="${current.toLocaleString('id-ID')}">
         </div>
         <div class="dm-summary">
           <div class="dm-summary-row">
             <span>Subtotal Barang</span>
             <span class="num">${formatRupiah(subtotal)}</span>
+          </div>
+          <div class="dm-summary-row">
+            <span>Potongan Rupiah</span>
+            <span id="dm-preview-potongan" class="num" style="color:var(--warn-text); font-weight:700;">-${formatRupiah(current)}</span>
           </div>
           <div class="dm-summary-row dm-summary-row--total">
             <span>Estimasi Tagihan</span>
@@ -916,7 +1200,9 @@ function openDiskonNotaModal() {
 
   document.body.appendChild(overlay);
   const inputEl = overlay.querySelector('#dm-diskon-input');
+  const labelEl = overlay.querySelector('#dm-diskon-label');
   const errEl = overlay.querySelector('#dm-error');
+  const potEl = overlay.querySelector('#dm-preview-potongan');
   const previewEl = overlay.querySelector('#dm-preview-total');
   bindNumericInput(inputEl);
 
@@ -929,6 +1215,16 @@ function openDiskonNotaModal() {
     errEl.style.display = 'none';
   };
 
+  const computeEffectiveDiskon = (rawVal) => hitungDiskonNota({ subtotal, mode: diskonMode, value: rawVal });
+
+  const refreshPreview = () => {
+    const rawVal = readNumericInput(inputEl);
+    const safeRaw = Number.isFinite(rawVal) && rawVal >= 0 ? rawVal : 0;
+    const eff = computeEffectiveDiskon(safeRaw);
+    if (potEl) potEl.textContent = `-${formatRupiah(eff)}`;
+    if (previewEl) previewEl.textContent = formatRupiah(hitungTotalTagihan(subtotal, eff, getActiveOngkir()));
+  };
+
   const close = () => {
     document.removeEventListener('keydown', onKeyDown, true);
     overlay.remove();
@@ -936,20 +1232,33 @@ function openDiskonNotaModal() {
   };
 
   const apply = (valOverride) => {
-    const val = valOverride !== undefined ? valOverride : readNumericInput(inputEl);
+    if (valOverride === 0) {
+      diskonNota = 0;
+      syncHeaderCustomerUI();
+      hitungTotal();
+      close();
+      return;
+    }
+    const val = readNumericInput(inputEl);
     if (!Number.isSafeInteger(val) || val < 0) {
       showErr('Nominal diskon harus bilangan bulat >= 0');
       inputEl.focus();
       inputEl.select();
       return;
     }
-    if (subtotal > 0 && val > subtotal) {
+    if (diskonMode === 'pct' && val > 100) {
+      showErr('Persentase diskon tidak boleh lebih dari 100%');
+      inputEl.focus();
+      inputEl.select();
+      return;
+    }
+    if (diskonMode === 'rp' && subtotal > 0 && val > subtotal) {
       showErr('Diskon nota tidak boleh melebihi subtotal barang');
       inputEl.focus();
       inputEl.select();
       return;
     }
-    diskonNota = val;
+    diskonNota = computeEffectiveDiskon(val);
     syncHeaderCustomerUI();
     hitungTotal();
     close();
@@ -972,16 +1281,25 @@ function openDiskonNotaModal() {
 
   inputEl.addEventListener('input', () => {
     clearErr();
-    const val = readNumericInput(inputEl);
-    const safeVal = Number.isSafeInteger(val) && val >= 0 ? val : 0;
-    if (previewEl) {
-      previewEl.textContent = formatRupiah(hitungTotalTagihan(subtotal, safeVal, getActiveOngkir()));
-    }
+    refreshPreview();
   });
 
   overlay.addEventListener('click', (e) => {
     if (e.target === overlay || e.target.closest('[data-dm-close]')) {
       close();
+      return;
+    }
+    const modeBtn = e.target.closest('[data-dm-mode]');
+    if (modeBtn) {
+      diskonMode = modeBtn.dataset.dmMode === 'pct' ? 'pct' : 'rp';
+      overlay.querySelectorAll('[data-dm-mode]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.dmMode === diskonMode);
+      });
+      if (labelEl) labelEl.textContent = diskonMode === 'pct' ? 'Diskon Nota (%)' : 'Diskon Nota (Rp)';
+      inputEl.value = '';
+      clearErr();
+      refreshPreview();
+      inputEl.focus();
       return;
     }
     const btn = e.target.closest('[data-dm-action]');
@@ -1126,6 +1444,8 @@ function openCheckout() {
       syncEditBannerUI();
       produkList = await listProduk({ aktif: true });
       resetKeranjang({ focusSearch: false });
+      const afterSale = document.getElementById('after-sale-actions');
+      if (afterSale && lastSaleId) afterSale.style.display = 'block';
       await refreshDeliveryBadge();
     },
     onPendingSaved: async () => {
@@ -1191,6 +1511,7 @@ async function bayarTunaiUangPasInstan() {
         diskonNota: getDiskonNota(),
         ongkir: 0,
         tipeOrder: 'walkin',
+        customerId: deliveryForm.customerId || null,
         delivery: null,
         pembayaran,
         kasir: shiftAktif.kasir
@@ -1201,6 +1522,8 @@ async function bayarTunaiUangPasInstan() {
     produkList = await listProduk({ aktif: true });
 
     resetKeranjang({ focusSearch: false });
+    const afterSale = document.getElementById('after-sale-actions');
+    if (afterSale && lastSaleId) afterSale.style.display = 'block';
     await refreshDeliveryBadge();
     await openTransactionDoneModal(savedSale, {
       onClose: () => focusElement('#input-search-produk')
@@ -1320,12 +1643,17 @@ async function editPendingDeliveryOrder(orderId) {
     canceledPrevNoOrder = editingPendingOrder.noOrder;
     editingPendingOrder = null;
   } else if (keranjang.length > 0) {
-    prevHeld = saveHeldOrder({
-      items: keranjang,
-      diskonNota: getDiskonNota(),
-      deliveryForm: hasAnyCustomerDraft() ? { ...deliveryForm } : null,
-      kasir: shiftAktif?.kasir || ''
-    });
+    try {
+      prevHeld = await saveHeldOrder({
+        items: keranjang,
+        diskonNota: getDiskonNota(),
+        deliveryForm: hasAnyCustomerDraft() ? { ...deliveryForm } : null,
+        kasir: shiftAktif?.kasir || ''
+      });
+    } catch (err) {
+      showToast('Gagal memarkir pesanan saat ini: ' + err.message, 'error');
+      return false;
+    }
   }
 
   if (!produkList.length) {
@@ -1389,12 +1717,17 @@ async function loadRepeatOrderToKasir(order) {
 
   let prevHeld = null;
   if (keranjang.length > 0) {
-    prevHeld = saveHeldOrder({
-      items: keranjang,
-      diskonNota: getDiskonNota(),
-      deliveryForm: hasAnyCustomerDraft() ? { ...deliveryForm } : null,
-      kasir: shiftAktif?.kasir || ''
-    });
+    try {
+      prevHeld = await saveHeldOrder({
+        items: keranjang,
+        diskonNota: getDiskonNota(),
+        deliveryForm: hasAnyCustomerDraft() ? { ...deliveryForm } : null,
+        kasir: shiftAktif?.kasir || ''
+      });
+    } catch (err) {
+      showToast('Gagal memarkir pesanan saat ini: ' + err.message, 'error');
+      return false;
+    }
   }
 
   editingPendingOrder = null;
@@ -1521,9 +1854,11 @@ async function simpanPendingDeliveryCepat() {
 function setQuickButtonsDisabled(flag) {
   const btnCheckout = document.getElementById('btn-checkout');
   if (btnCheckout) btnCheckout.disabled = flag;
+  const btnExact = document.getElementById('btn-exact-cash');
+  if (btnExact) btnExact.disabled = flag;
 }
 
-function syncHoldUI(heldCount = countHeldOrders()) {
+function syncHoldUI(heldCount = 0) {
   const holdBadge = document.getElementById('badge-held-orders');
   if (holdBadge) {
     if (heldCount > 0) {
@@ -1547,21 +1882,25 @@ function syncHoldUI(heldCount = countHeldOrders()) {
   }
 }
 
-function handleHoldOrList() {
+async function handleHoldOrList() {
   if (keranjang.length === 0) {
     openHoldList();
     return;
   }
 
-  const held = saveHeldOrder({
-    items: keranjang,
-    diskonNota: getDiskonNota(),
-    deliveryForm: hasAnyCustomerDraft() ? { ...deliveryForm } : null,
-    kasir: shiftAktif?.kasir || ''
-  });
-  resetKeranjang();
-  refreshDeliveryBadge();
-  showToast(`${held.label} diparkir (${held.totalQty} item) — siap layani pembeli berikutnya`, 'success');
+  try {
+    const held = await saveHeldOrder({
+      items: keranjang,
+      diskonNota: getDiskonNota(),
+      deliveryForm: hasAnyCustomerDraft() ? { ...deliveryForm } : null,
+      kasir: shiftAktif?.kasir || ''
+    });
+    resetKeranjang();
+    await refreshDeliveryBadge();
+    showToast(`${held.label} diparkir (${held.totalQty} item) — siap layani pembeli berikutnya`, 'success');
+  } catch (err) {
+    showToast('Gagal memarkir pesanan: ' + err.message, 'error');
+  }
 }
 
 function openHoldList() {
@@ -1583,7 +1922,14 @@ async function resumeHeldOrder(orderId) {
     return false;
   }
 
-  const candidate = listHeldOrders().find(o => o.id === orderId);
+  let heldList = [];
+  try {
+    heldList = await listHeldOrders();
+  } catch (err) {
+    showToast('Gagal memuat pesanan diparkir: ' + err.message, 'error');
+    return false;
+  }
+  const candidate = heldList.find(o => o.id === orderId);
   if (!candidate) {
     showToast('Pesanan diparkir tidak ditemukan', 'warn');
     await refreshDeliveryBadge();
@@ -1592,15 +1938,20 @@ async function resumeHeldOrder(orderId) {
 
   let prevHeld = null;
   if (keranjang.length > 0) {
-    prevHeld = saveHeldOrder({
-      items: keranjang,
-      diskonNota: getDiskonNota(),
-      deliveryForm: hasAnyCustomerDraft() ? { ...deliveryForm } : null,
-      kasir: shiftAktif?.kasir || ''
-    });
+    try {
+      prevHeld = await saveHeldOrder({
+        items: keranjang,
+        diskonNota: getDiskonNota(),
+        deliveryForm: hasAnyCustomerDraft() ? { ...deliveryForm } : null,
+        kasir: shiftAktif?.kasir || ''
+      });
+    } catch (err) {
+      showToast('Gagal memarkir pesanan aktif: ' + err.message, 'error');
+      return false;
+    }
   }
 
-  const order = takeHeldOrder(orderId);
+  const order = await takeHeldOrder(orderId);
   if (!order) {
     showToast('Pesanan diparkir gagal dimuat', 'warn');
     await refreshDeliveryBadge();
@@ -1636,7 +1987,12 @@ async function resumeHeldOrder(orderId) {
 }
 
 async function refreshDeliveryBadge() {
-  const heldCount = countHeldOrders();
+  let heldCount = 0;
+  try {
+    heldCount = await countHeldOrders();
+  } catch (err) {
+    console.warn('Gagal memuat counter hold order:', err);
+  }
   syncHoldUI(heldCount);
 
   const badge = document.getElementById('badge-pending-delivery');
@@ -1685,15 +2041,6 @@ function syncCatalogViewUI() {
   }
 }
 
-function setCatalogView(view) {
-  catalogView = view === 'list' ? 'list' : 'grid';
-  saveCatalogViewPref(catalogView);
-  selectedResultIndex = -1;
-  syncCatalogViewUI();
-  const q = document.getElementById('input-search-produk')?.value.trim() || '';
-  renderProdukGrid(q);
-}
-
 function getCartQtyMap() {
   const map = new Map();
   for (const it of keranjang) {
@@ -1717,6 +2064,32 @@ function syncCatalogCartBadges() {
   });
 }
 
+function setCatalogView(view) {
+  catalogView = view === 'list' ? 'list' : 'grid';
+  catalogLimit = catalogView === 'list' ? 150 : 120;
+  saveCatalogViewPref(catalogView);
+  selectedResultIndex = -1;
+  syncCatalogViewUI();
+  const q = document.getElementById('input-search-produk')?.value.trim() || '';
+  renderProdukGrid(q);
+}
+
+function renderCatalogFooter(shownCount, totalCount) {
+  const footer = document.getElementById('kasir-catalog-footer');
+  if (!footer) return;
+  if (totalCount === 0) {
+    footer.style.display = 'none';
+    footer.innerHTML = '';
+    return;
+  }
+  const hasMore = shownCount < totalCount;
+  footer.style.display = 'flex';
+  footer.innerHTML = `
+    <span class="num">Menampilkan <strong>${shownCount}</strong> dari <strong>${totalCount}</strong> produk${selectedKategori !== 'Semua' ? ` (${escapeHtml(selectedKategori)})` : ''}</span>
+    ${hasMore ? `<button type="button" class="secondary btn-sm" data-action="load-more-catalog">Muat Lebih Banyak (+${Math.min(catalogView === 'list' ? 150 : 120, totalCount - shownCount)})</button>` : ''}
+  `;
+}
+
 function renderProdukGrid(searchQuery = '') {
   const grid = document.getElementById('produk-grid');
   if (!grid) return;
@@ -1725,6 +2098,7 @@ function renderProdukGrid(searchQuery = '') {
 
   const filtered = filterAndSortProducts(produkList, {
     query: searchQuery,
+    kategori: selectedKategori,
     hideZeroStock,
     sortMode: catalogSortMode,
     salesCountMap: topProductCounts
@@ -1732,13 +2106,15 @@ function renderProdukGrid(searchQuery = '') {
 
   if (filtered.length === 0) {
     grid.innerHTML = '<div class="text-gray text-center" style="grid-column:1/-1; padding:2.5rem;">Tidak ada produk yang cocok</div>';
+    renderCatalogFooter(0, 0);
     return;
   }
 
+  const shownItems = filtered.slice(0, catalogLimit);
   const cartQtyMap = getCartQtyMap();
 
   if (catalogView === 'list') {
-    const rowsHtml = filtered.slice(0, 150).map(p => {
+    const rowsHtml = shownItems.map(p => {
       const stokVal = Number(p.stok || 0);
       const stokCls = stokVal <= 0 ? 'olsera-stok--empty' : stokVal <= (p.stokMin || 5) ? 'olsera-stok--low' : '';
       const emptyCls = stokVal <= 0 ? ' olsera-prod-card--empty' : '';
@@ -1775,10 +2151,11 @@ function renderProdukGrid(searchQuery = '') {
         <tbody>${rowsHtml}</tbody>
       </table>
     `;
+    renderCatalogFooter(shownItems.length, filtered.length);
     return;
   }
 
-  grid.innerHTML = filtered.slice(0, 120).map(p => {
+  grid.innerHTML = shownItems.map(p => {
     const stokVal = Number(p.stok || 0);
     const stokCls = stokVal <= 0 ? 'olsera-stok--empty' : stokVal <= (p.stokMin || 5) ? 'olsera-stok--low' : '';
     const emptyCls = stokVal <= 0 ? ' olsera-prod-card--empty' : '';
@@ -1796,6 +2173,7 @@ function renderProdukGrid(searchQuery = '') {
       </div>
     `;
   }).join('');
+  renderCatalogFooter(shownItems.length, filtered.length);
 }
 
 function moveResultSelection(delta) {
@@ -1810,9 +2188,15 @@ function tambahKeKeranjangDanRefocus(produk) {
   tambahKeKeranjang(produk);
   const inputSearch = document.getElementById('input-search-produk');
   if (inputSearch) {
+    const hadQuery = Boolean(inputSearch.value.trim());
     inputSearch.value = '';
     selectedResultIndex = -1;
-    renderProdukGrid();
+    // Optimasi DOM: jika tidak sedang memfilter, cukup update badge tanpa rebuild grid penuh
+    if (hadQuery) {
+      renderProdukGrid();
+    } else {
+      syncCatalogCartBadges();
+    }
     inputSearch.focus();
   }
 }
@@ -1939,16 +2323,25 @@ function renderKeranjang() {
   } else {
     container.innerHTML = `
       <div class="kasir-olsera-items">
-        ${keranjang.map((it, i) => `
+        ${keranjang.map((it, i) => {
+          const produk = produkList.find(p => p.id === it.produkId);
+          const nextTier = !it.hargaManual && produk?.hargaGrosir?.length
+            ? getNextWholesaleTier(produk.hargaGrosir, it.qty)
+            : null;
+          const showNudge = nextTier && nextTier.needQty > 0 && nextTier.needQty <= 5;
+          return `
           <div data-cart-row="${i}" class="kasir-olsera-item ${i === activeCartIndex ? 'cart-row-active' : ''} ${it.produkId === lastFlashedProdukId ? 'cart-row--flash' : ''}">
-            <button type="button" class="koi-main" data-action="edit-item" data-index="${i}" title="Klik untuk edit qty, harga, atau diskon (F6)">
-              <div class="koi-name">${escapeHtml(it.nama)}</div>
-              <div class="koi-sub num">
-                <span>${it.qty} &times; ${formatHargaRingkas(it.hargaJualSnapshot)}</span>
-                ${it.isGrosir ? '<span class="badge badge-info" data-grosir-badge style="font-size:10px; padding:1px 5px; margin-left:4px;">Grosir</span>' : ''}
-                ${it.diskonItem > 0 ? `<span class="kasir-item-disc">-${formatRupiah(it.diskonItem)}</span>` : ''}
-              </div>
-            </button>
+            <div style="min-width:0; flex:1;">
+              <button type="button" class="koi-main" data-action="edit-item" data-index="${i}" title="Klik untuk edit qty, harga, atau diskon (F6)">
+                <div class="koi-name">${escapeHtml(it.nama)}</div>
+                <div class="koi-sub num">
+                  <span>${it.qty} &times; ${formatHargaRingkas(it.hargaJualSnapshot)}</span>
+                  ${it.isGrosir ? '<span class="badge badge-info" data-grosir-badge style="font-size:10px; padding:1px 5px; margin-left:4px;">Grosir</span>' : ''}
+                  ${it.diskonItem > 0 ? `<span class="kasir-item-disc">-${formatRupiah(it.diskonItem)}</span>` : ''}
+                </div>
+              </button>
+              ${showNudge ? `<button type="button" class="kasir-wholesale-nudge num" data-action="apply-nudge" data-index="${i}" data-target-qty="${nextTier.minQty}">+${nextTier.needQty} lagi &rarr; Grosir ${formatRupiah(nextTier.harga)}</button>` : ''}
+            </div>
 
             <div class="koi-qty">
               <div class="stepper stepper--compact">
@@ -1960,7 +2353,8 @@ function renderKeranjang() {
 
             <div data-total-item class="koi-total num">${formatRupiah(it.subtotal)}</div>
           </div>
-        `).join('')}
+        `;
+        }).join('')}
       </div>
     `;
 

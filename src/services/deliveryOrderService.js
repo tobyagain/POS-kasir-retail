@@ -1,5 +1,5 @@
 // deliveryOrderService — orkestrasi order delivery pending (belum bayar) & pelunasan
-import { getByKey, getAll, put, transaction, generateId, formatNomorDokumen, getPeriode } from '../data/db.js';
+import { getByKey, getByIndex, put, transaction, generateId, formatNomorDokumen, getPeriode } from '../data/db.js';
 import { validateDeliveryInput, nextCounterSeq } from '../core/checkout.js';
 import { upsertPelanggan } from './customerService.js';
 import { lunasiPenjualanDelivery } from './saleService.js';
@@ -235,23 +235,26 @@ export async function getPendingDelivery(orderId) {
   return getByKey('deliveryOrders', orderId);
 }
 
-/** Ambil daftar semua order delivery: { pending, paid }. */
+/** Ambil daftar semua order delivery: { pending, paid } memakai index (tanpa full-scan sales/deliveryOrders). */
 export async function listDeliverySemua({ includeBatal = false } = {}) {
-  const allOrders = await getAll('deliveryOrders');
-  const pending = allOrders
-    .filter(o => o.statusBayar === 'belum_bayar' && (includeBatal || !o.batal))
+  const [unpaidOrders, deliverySales] = await Promise.all([
+    getByIndex('deliveryOrders', 'statusBayar', 'belum_bayar'),
+    getByIndex('sales', 'tipeOrder', 'delivery')
+  ]);
+
+  const pending = (Array.isArray(unpaidOrders) ? unpaidOrders : [])
+    .filter(o => includeBatal || !o.batal)
     .sort((a, b) => (b.tanggal || 0) - (a.tanggal || 0));
 
-  const allSales = await getAll('sales');
-  const paid = allSales
-    .filter(s => !s.void && (s.tipeOrder === 'delivery' || Boolean(s.delivery)))
+  const paid = (Array.isArray(deliverySales) ? deliverySales : [])
+    .filter(s => !s.void)
     .sort((a, b) => (b.tanggal || 0) - (a.tanggal || 0));
 
   return { pending, paid };
 }
 
-/** Jumlah order delivery belum bayar (aktif / tidak batal). */
+/** Jumlah order delivery belum bayar aktif (query index statusBayar, tanpa full-scan). */
 export async function countPendingDelivery() {
-  const allOrders = await getAll('deliveryOrders');
-  return allOrders.filter(o => o.statusBayar === 'belum_bayar' && !o.batal).length;
+  const unpaidOrders = await getByIndex('deliveryOrders', 'statusBayar', 'belum_bayar');
+  return (Array.isArray(unpaidOrders) ? unpaidOrders : []).filter(o => !o.batal).length;
 }

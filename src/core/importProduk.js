@@ -2,14 +2,27 @@
 // CSV hasil export Excel Indonesia memakai delimiter ';', negara lain ','.
 // Parser auto-detect delimiter dari baris header.
 
-// Deteksi delimiter: hitung kandidat di baris pertama
+// Deteksi delimiter: hitung kandidat di luar tanda kutip pada baris header
 export function detectDelimiter(headerLine) {
-  const semicolons = (headerLine.match(/;/g) || []).length;
-  const commas = (headerLine.match(/,/g) || []).length;
+  const line = String(headerLine ?? '');
+  let semicolons = 0;
+  let commas = 0;
+  let inQuotes = false;
+
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === '"') {
+      if (inQuotes && line[i + 1] === '"') i++;
+      else inQuotes = !inQuotes;
+    } else if (!inQuotes) {
+      if (c === ';') semicolons++;
+      else if (c === ',') commas++;
+    }
+  }
   return semicolons >= commas ? ';' : ',';
 }
 
-// Parse CSV teks -> array of array string. Dukung quoted field ("a;b") & escaped quote ("").
+// Parse CSV teks -> array of array string. Hormati delimiter terdeteksi, quoted field & escaped quote ("").
 export function parseCSV(text) {
   const rows = [];
   let row = [];
@@ -17,7 +30,9 @@ export function parseCSV(text) {
   let inQuotes = false;
 
   // Normalisasi line ending + hapus UTF-8 BOM jika ada (umum dari Excel)
-  const src = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const src = String(text ?? '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const firstNonEmpty = src.split('\n').find(line => line.trim() !== '') || '';
+  const delimiter = detectDelimiter(firstNonEmpty);
 
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
@@ -30,7 +45,7 @@ export function parseCSV(text) {
       }
     } else {
       if (c === '"') inQuotes = true;
-      else if (c === ';' || c === ',') { row.push(field); field = ''; }
+      else if (c === delimiter) { row.push(field); field = ''; }
       else if (c === '\n') { row.push(field); rows.push(row); row = []; field = ''; }
       else field += c;
     }
@@ -69,14 +84,60 @@ export function mapHeader(headerRow) {
   return map;
 }
 
-// Parse angka dari string: terima "15000", "15.000" (ribuan id), "15000,00" (desimal id).
-// Ambil digit saja — konsisten dengan buatProduk() yang strip non-digit.
+// Parse angka rupiah integer dari string: terima "15000", "15.000", "Rp 15.000",
+// "15000,00", "15.000,00" (desimal Indonesia), serta "15,000.00" (desimal internasional).
 export function parseAngka(str) {
-  const digits = String(str ?? '').replace(/\D/g, '');
-  return digits ? Number(digits) : 0;
+  const raw = String(str ?? '').trim();
+  if (!raw) return 0;
+
+  // Ambil bagian numerik (angka, titik, koma) tanpa simbol mata uang/spasi
+  const cleaned = raw.replace(/[^0-9.,]/g, '');
+  if (!cleaned) return 0;
+
+  const hasDot = cleaned.includes('.');
+  const hasComma = cleaned.includes(',');
+  let normalized;
+
+  if (hasDot && hasComma) {
+    // Separator terakhir adalah desimal, sisanya ribuan
+    const lastDot = cleaned.lastIndexOf('.');
+    const lastComma = cleaned.lastIndexOf(',');
+    if (lastComma > lastDot) {
+      // Format Indonesia: 15.000,00 -> 15000.00
+      normalized = cleaned.replace(/\./g, '').replace(',', '.');
+    } else {
+      // Format internasional: 15,000.00 -> 15000.00
+      normalized = cleaned.replace(/,/g, '');
+    }
+  } else if (hasComma) {
+    // Jika cocok pola ribuan murni (mis. 15,000 atau 1,500,000), hapus koma; selainnya anggap desimal Indonesia (15000,00)
+    if (/^\d{1,3}(,\d{3})+$/.test(cleaned)) {
+      normalized = cleaned.replace(/,/g, '');
+    } else {
+      normalized = cleaned.replace(',', '.');
+    }
+  } else if (hasDot) {
+    // Jika cocok pola ribuan Indonesia (mis. 15.000 atau 1.500.000), hapus titik; selainnya anggap desimal (15000.00)
+    if (/^\d{1,3}(\.\d{3})+$/.test(cleaned)) {
+      normalized = cleaned.replace(/\./g, '');
+    } else {
+      normalized = cleaned;
+    }
+  } else {
+    normalized = cleaned;
+  }
+
+  const num = Number(normalized);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return Math.round(num);
 }
 
-const SATUAN_VALID = ['pcs', 'box', 'dus', 'kg', 'liter'];
+export const SATUAN_VALID = [
+  'pcs', 'box', 'dus', 'kg', 'liter',
+  'pack', 'pak', 'lusin', 'renteng', 'sachet',
+  'botol', 'roll', 'meter', 'gram', 'sak',
+  'strip', 'kaleng', 'galon', 'ikat'
+];
 
 // Konversi baris CSV -> objek produk. Return { produk } atau { error }.
 export function rowToProduk(row, colMap, lineNo) {

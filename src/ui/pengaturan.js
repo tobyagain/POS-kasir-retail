@@ -173,7 +173,7 @@ function bindPengaturanDelegation() {
         const mm = String(now.getMonth() + 1).padStart(2, '0');
         const dd = String(now.getDate()).padStart(2, '0');
         const filename = `pos-autobackup-${yyyy}-${mm}-${dd}.json`;
-        const savedPath = await writeDesktopBackup(dir, filename, JSON.stringify(backup, null, 2), 7);
+        const savedPath = await writeDesktopBackup(dir, filename, JSON.stringify(backup), 7);
         await put('meta', { key: 'backupTerakhir', value: Date.now() });
         const label = document.getElementById('desktop-backup-dir-label');
         if (label) label.textContent = dir;

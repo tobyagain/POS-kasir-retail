@@ -1,5 +1,5 @@
 // customerService — manajemen pelanggan (auto-save & autocomplete delivery)
-import { getAll, getByKey, put, deleteByKey, transaction, generateId } from '../data/db.js';
+import { getAll, getByKey, getByIndex, put, deleteByKey, transaction, generateId } from '../data/db.js';
 
 function normalizeDigits(telp) {
   return String(telp || '').replace(/\D/g, '');
@@ -113,15 +113,23 @@ export async function upsertPelanggan({ id, nama, telepon = '', alamat = '', cat
     const byPhone = telpDigits
       ? all.find(c => normalizeDigits(c.telepon) === telpDigits)
       : null;
-    const existing = byPhone || all.find(c => String(c.nama || '').trim().toLowerCase() === namaLower);
+    // Jangan timpa pelanggan lain bernama sama jika keduanya punya nomor telepon berbeda
+    const byName = !byPhone
+      ? all.find(c => {
+          if (String(c.nama || '').trim().toLowerCase() !== namaLower) return false;
+          const existingDigits = normalizeDigits(c.telepon);
+          return !telpDigits || !existingDigits;
+        })
+      : null;
+    const existing = byPhone || byName || null;
 
     record = existing
       ? {
           ...existing,
           nama: namaTrim,
-          telepon: teleponTrim,
+          telepon: teleponTrim || String(existing.telepon || '').trim(),
           alamat: alamatTrim,
-          catatan: catatanTrim,
+          catatan: catatanTrim || String(existing.catatan || '').trim(),
           diubah: now
         }
       : {
@@ -154,11 +162,23 @@ export async function importPelangganBulk(records) {
   const byPhone = new Map();
   const byName = new Map();
 
+  const registerByName = (nameKey, rec) => {
+    if (!nameKey) return;
+    let bucket = byName.get(nameKey);
+    if (!bucket) {
+      bucket = [];
+      byName.set(nameKey, bucket);
+    }
+    const idx = bucket.findIndex(item => item.id === rec.id);
+    if (idx >= 0) bucket[idx] = rec;
+    else bucket.push(rec);
+  };
+
   for (const c of all) {
     const digits = normalizeDigits(c.telepon);
     if (digits) byPhone.set(digits, c);
     const nameKey = String(c.nama || '').trim().toLowerCase();
-    if (nameKey) byName.set(nameKey, c);
+    registerByName(nameKey, c);
   }
 
   const now = Date.now();
@@ -181,7 +201,14 @@ export async function importPelangganBulk(records) {
     const alamatTrim = rawAlamat || '-';
     const catatanTrim = String(rec?.catatan || '').trim();
 
-    const existing = (telpDigits && byPhone.get(telpDigits)) || byName.get(namaLower) || null;
+    let existing = (telpDigits && byPhone.get(telpDigits)) || null;
+    if (!existing) {
+      const candidates = byName.get(namaLower) || [];
+      existing = candidates.find(c => {
+        const existingDigits = normalizeDigits(c.telepon);
+        return !telpDigits || !existingDigits;
+      }) || null;
+    }
 
     let record;
     if (existing) {
@@ -215,9 +242,10 @@ export async function importPelangganBulk(records) {
       baru++;
     }
 
-    // Perbarui index in-memory agar duplikat dalam batch yang sama ikut ter-merge
-    if (telpDigits) byPhone.set(telpDigits, record);
-    byName.set(namaLower, record);
+    // Perbarui index in-memory agar duplikat dalam batch yang sama ikut ter-merge secara aman
+    const recordDigits = normalizeDigits(record.telepon);
+    if (recordDigits) byPhone.set(recordDigits, record);
+    registerByName(namaLower, record);
     toSave.push(record);
   }
 
@@ -241,8 +269,16 @@ export async function hapusPelanggan(id) {
   invalidateCustomerCache();
 }
 
-/** Ambil riwayat transaksi (sales lunas non-void & pending delivery aktif) untuk satu pelanggan. */
-export async function getRiwayatPelanggan(customer) {
+/**
+ * Ambil riwayat transaksi (sales lunas non-void & pending delivery aktif) untuk satu pelanggan.
+ * Menerima objek pelanggan atau `customerId` string; memakai query index (tanpa full-scan `sales` walk-in).
+ */
+export async function getRiwayatPelanggan(customerOrId) {
+  let customer = customerOrId;
+  if (typeof customerOrId === 'string') {
+    const idTrim = customerOrId.trim();
+    customer = idTrim ? (await getByKey('customers', idTrim)) || { id: idTrim } : null;
+  }
   if (!customer || typeof customer !== 'object') {
     return {
       sales: [],
@@ -253,17 +289,36 @@ export async function getRiwayatPelanggan(customer) {
     };
   }
 
-  const [allSales, allOrders] = await Promise.all([
-    getAll('sales'),
-    getAll('deliveryOrders')
-  ]);
-
   const customerId = customer.id || null;
   const customerPhoneDigits = normalizeDigits(customer.telepon);
   const hasPhoneMatch = customerPhoneDigits.length >= 7;
   const customerNamaLower = String(customer.nama || '').trim().toLowerCase();
 
+  // Query via index: sales.customerId + sales.tipeOrder='delivery' (untuk data legacy sebelum top-level customerId)
+  // dan deliveryOrders.customerId + deliveryOrders.statusBayar='belum_bayar'
+  const [salesByCustomerId, deliverySales, ordersByCustomerId, unpaidOrders] = await Promise.all([
+    customerId ? getByIndex('sales', 'customerId', customerId) : Promise.resolve([]),
+    getByIndex('sales', 'tipeOrder', 'delivery'),
+    customerId ? getByIndex('deliveryOrders', 'customerId', customerId) : Promise.resolve([]),
+    getByIndex('deliveryOrders', 'statusBayar', 'belum_bayar')
+  ]);
+
+  const salesById = new Map();
+  for (const s of [...(salesByCustomerId || []), ...(deliverySales || [])]) {
+    if (s && s.id && !salesById.has(s.id)) {
+      salesById.set(s.id, s);
+    }
+  }
+
+  const ordersById = new Map();
+  for (const o of [...(ordersByCustomerId || []), ...(unpaidOrders || [])]) {
+    if (o && o.id && !ordersById.has(o.id)) {
+      ordersById.set(o.id, o);
+    }
+  }
+
   const matchesCustomer = (record) => {
+    if (customerId && record?.customerId === customerId) return true;
     const d = record?.delivery;
     if (!d) return false;
     if (customerId && d.customerId === customerId) return true;
@@ -272,11 +327,11 @@ export async function getRiwayatPelanggan(customer) {
     return false;
   };
 
-  const sales = allSales
+  const sales = Array.from(salesById.values())
     .filter(s => !s.void && matchesCustomer(s))
     .sort((a, b) => (b.tanggal || 0) - (a.tanggal || 0));
 
-  const pendingOrders = allOrders
+  const pendingOrders = Array.from(ordersById.values())
     .filter(o => o.statusBayar === 'belum_bayar' && !o.batal && matchesCustomer(o))
     .sort((a, b) => (b.tanggal || 0) - (a.tanggal || 0));
 
